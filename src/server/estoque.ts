@@ -4,7 +4,7 @@
 // aqui chegam só os itens, conferidos de novo antes de gravar.
 import { MEDIDAS_CONTEUDO, chaveNome, type FichaImportada, type ItemImportado, type VendaImportada } from "@/lib/financeiro/estoque";
 import { conferirNota, type NotaEnviada } from "@/lib/financeiro/notas";
-import { MOTIVOS_PERDA } from "@/lib/financeiro/perdas";
+import { MOTIVOS_PERDA, linhasDaPerdaProduto } from "@/lib/financeiro/perdas";
 import { lerNumeroBR } from "@/lib/numeros";
 import { criarCliente } from "@/lib/supabase/server";
 import { atualizarTelas, exigir, marcado, texto } from "@/server/util";
@@ -431,22 +431,44 @@ export async function apagarNota(id: string) {
 // Perdas de estoque (0027). O custo do insumo é gravado pelo banco na hora de anotar.
 export async function lancarPerda(empresaId: string, dados: FormData) {
   const data = texto(dados, "data");
-  const item = texto(dados, "item_id");
+  const deProduto = texto(dados, "tipo") === "produto";
+  const produto = deProduto ? texto(dados, "produto_id") : null;
+  const item = deProduto ? null : texto(dados, "item_id");
   const motivo = texto(dados, "motivo");
   if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return { erro: "Informe a data da perda." };
-  if (!item) return { erro: "Escolha o insumo." };
+  if (deProduto ? !produto : !item) return { erro: deProduto ? "Escolha o produto." : "Escolha o insumo." };
   if (!MOTIVOS_PERDA.some((m) => m.valor === motivo)) return { erro: "Escolha o motivo." };
   const q = lerNumeroBR(texto(dados, "quantidade"));
   if (q.estado !== "valido" || q.valor <= 0) return { erro: "Informe a quantidade perdida (use vírgula para decimais)." };
+  const observacao = curto(texto(dados, "observacao"), 300);
   const supabase = await criarCliente();
-  const { error } = await supabase.from("fin_estoque_perdas").insert({
-    empresa_id: empresaId,
-    data,
-    item_id: item,
-    quantidade: Math.round(q.valor * 1000) / 1000,
-    motivo,
-    observacao: curto(texto(dados, "observacao"), 300),
-  });
+  if (!produto) {
+    const { error } = await supabase.from("fin_estoque_perdas").insert({
+      empresa_id: empresaId,
+      data,
+      item_id: item,
+      quantidade: Math.round(q.valor * 1000) / 1000,
+      motivo,
+      observacao,
+    });
+    if (error) return falhaEstoque(error);
+    atualizarTelas();
+    return;
+  }
+  // Produto pronto (0028): baixa cada insumo da ficha técnica, numa gravação só (tudo ou nada).
+  const quantidade = Math.round(q.valor * 1000) / 1000;
+  const { data: ficha, error: erroFicha } = await supabase
+    .from("fin_estoque_ficha_itens")
+    .select("item_id, quantidade")
+    .eq("empresa_id", empresaId)
+    .eq("produto_id", produto);
+  if (erroFicha) return falhaEstoque(erroFicha);
+  const linhas = linhasDaPerdaProduto((ficha ?? []).map((l) => ({ item_id: l.item_id as string, quantidade: Number(l.quantidade) })), quantidade);
+  if (!linhas.length) return { erro: "Este produto ainda não tem ficha técnica. Cadastre a ficha na aba Fichas ou anote a perda pelos insumos." };
+  const grupo = crypto.randomUUID();
+  const { error } = await supabase.from("fin_estoque_perdas").insert(
+    linhas.map((l) => ({ empresa_id: empresaId, data, item_id: l.item_id, quantidade: l.quantidade, motivo, observacao, produto_id: produto, produto_quantidade: quantidade, grupo })),
+  );
   if (error) return falhaEstoque(error);
   atualizarTelas();
 }
@@ -454,6 +476,14 @@ export async function lancarPerda(empresaId: string, dados: FormData) {
 export async function apagarPerda(id: string) {
   const supabase = await criarCliente();
   const { error } = await supabase.from("fin_estoque_perdas").delete().eq("id", id);
+  if (error) return falhaEstoque(error);
+  atualizarTelas();
+}
+
+// Perda de produto pronto (0028): apaga todas as linhas de insumo do mesmo produto perdido.
+export async function apagarPerdaProduto(grupo: string) {
+  const supabase = await criarCliente();
+  const { error } = await supabase.from("fin_estoque_perdas").delete().eq("grupo", grupo);
   if (error) return falhaEstoque(error);
   atualizarTelas();
 }

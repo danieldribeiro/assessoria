@@ -526,7 +526,7 @@ export async function carregarPerdas(empresaId: string, inicio: string, fim: str
   const supabase = await criarCliente();
   const { data, error } = await supabase
     .from("fin_estoque_perdas")
-    .select("id, data, item_id, quantidade, motivo, custo_unitario, observacao")
+    .select("*") // com a 0028 vêm também produto_id, produto_quantidade e grupo
     .eq("empresa_id", empresaId)
     .gte("data", inicio)
     .lte("data", fim)
@@ -534,5 +534,17 @@ export async function carregarPerdas(empresaId: string, inicio: string, fim: str
     .order("criado_em", { ascending: false });
   if (semTabela(error)) return null;
   if (error) throw new Error(error.message);
-  return (data ?? []).map((p) => ({ ...p, quantidade: Number(p.quantidade), custo_unitario: numeroOuNulo(p.custo_unitario) })) as Perda[];
+  return (data ?? []).map((p) => ({
+    ...p,
+    quantidade: Number(p.quantidade),
+    custo_unitario: numeroOuNulo(p.custo_unitario),
+    ...("produto_quantidade" in p ? { produto_quantidade: numeroOuNulo(p.produto_quantidade) } : {}),
+  })) as Perda[];
+}
+
+// A perda de produto pronto só aparece depois da 0028 (colunas novas em fin_estoque_perdas).
+export async function temPerdaDeProduto(empresaId: string) {
+  const supabase = await criarCliente();
+  const { error } = await supabase.from("fin_estoque_perdas").select("grupo", { head: true, count: "exact" }).eq("empresa_id", empresaId).limit(1);
+  return !error;
 }
