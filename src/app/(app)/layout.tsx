@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { Avisos } from "@/components/avisos";
 import { Navegacao } from "@/components/navegacao";
 import { criarCliente } from "@/lib/supabase/server";
+import { usuarioDaSessao } from "@/lib/supabase/sessao";
 import { sair } from "@/server/sessao";
 
 function saudacaoAgora() {
@@ -15,9 +16,7 @@ function saudacaoAgora() {
 
 export default async function LayoutApp({ children }: LayoutProps<"/">) {
   const supabase = await criarCliente();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await usuarioDaSessao();
   const { data: perfil } = user
     ? await supabase.from("perfis").select("nome, foto_url, papel").eq("id", user.id).maybeSingle()
     : { data: null };

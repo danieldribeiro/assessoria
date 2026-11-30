@@ -18,6 +18,7 @@ import { porPrioridade, responsavelDoItem, type Prioridade, type ResponsaveisAre
 import { atrasada, diasUteisAte, formatarData, formatarPeriodo } from "@/lib/datas";
 import { resumoColeta } from "@/lib/consultas";
 import { criarCliente } from "@/lib/supabase/server";
+import { usuarioDaSessao } from "@/lib/supabase/sessao";
 
 export const metadata = { title: "Painel" };
 
@@ -74,9 +75,7 @@ export default async function Painel({ searchParams }: PageProps<"/">) {
   const filtro: Filtro = (filtroParam as Filtro) in FILTROS ? (filtroParam as Filtro) : "todos";
 
   const supabase = await criarCliente();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await usuarioDaSessao();
   const emAndamento = ["Coleta", "Em análise", "Revisão", "Apresentação"];
   const [diagnosticos, achados, oportunidades, acoes] = await Promise.all([
     supabase

@@ -1,6 +1,7 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { criarCliente } from "@/lib/supabase/server";
+import { usuarioDaSessao } from "@/lib/supabase/sessao";
 import {
   CATEGORIAS,
   porPrioridade,
@@ -18,11 +19,7 @@ import {
 } from "@/lib/dominio";
 
 export async function usuarioAtual() {
-  const supabase = await criarCliente();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return user;
+  return usuarioDaSessao();
 }
 
 // Contas que entraram no sistema mas não são da equipe nem foram liberadas para uma clínica.

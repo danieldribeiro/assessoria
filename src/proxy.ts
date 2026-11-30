@@ -52,9 +52,9 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims renova a sessão quando precisa e confere o token; com chaves assimétricas, sem ida ao servidor de login.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims?.sub ? data.claims : null;
 
   const naLogin = caminho.startsWith("/login");
   if (!user && !naLogin && !caminho.startsWith("/auth/")) {

@@ -1,6 +1,7 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { criarCliente } from "@/lib/supabase/server";
+import { usuarioDaSessao } from "@/lib/supabase/sessao";
 import { CATEGORIAS, corDoIndicador, porPrioridade, type Assessoria, type Cadastro, type Cor, type Indicador, type Papel } from "@/lib/dominio";
 import type { DiagnosticoCompleto } from "@/lib/consultas";
 
@@ -9,9 +10,7 @@ import type { DiagnosticoCompleto } from "@/lib/consultas";
 
 export async function perfilAtual() {
   const supabase = await criarCliente();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await usuarioDaSessao();
   if (!user) return null;
   const { data } = await supabase.from("perfis").select("nome, papel, foto_url").eq("id", user.id).maybeSingle();
   return {
