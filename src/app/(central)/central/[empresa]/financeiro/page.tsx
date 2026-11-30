@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CalendarClock, LayoutDashboard, ReceiptText, Scale, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, ArrowRightLeft, CalendarClock, LayoutDashboard, ReceiptText, Scale, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { LogoEmpresa, cx } from "@/components/ui";
@@ -13,6 +13,7 @@ import { AbaFluxo } from "@/app/(app)/empresas/[id]/financeiro/fluxo";
 import { AbaLancamentos } from "@/app/(app)/empresas/[id]/financeiro/lancamentos";
 import { AbaPainel, lerFiltros } from "@/app/(app)/empresas/[id]/financeiro/painel";
 import { AbaResultado } from "@/app/(app)/empresas/[id]/financeiro/resultado";
+import { AbaTransferencias } from "@/app/(app)/empresas/[id]/financeiro/transferencias";
 import { AbasCentral } from "../abas";
 
 // Financeiro na central da clínica: as mesmas telas da equipe, só para ver.
@@ -23,6 +24,7 @@ const ABAS: { aba: string; nome: string; icone: LucideIcon }[] = [
   { aba: "fluxo", nome: "Fluxo de caixa", icone: ArrowLeftRight },
   { aba: "apagar", nome: "A pagar e receber", icone: CalendarClock },
   { aba: "lancamentos", nome: "Lançamentos", icone: ReceiptText },
+  { aba: "transferencias", nome: "Transferências", icone: ArrowRightLeft },
 ];
 
 export const metadata = { title: "Financeiro" };
@@ -102,6 +104,7 @@ export default async function PaginaCentralFinanceiro({ params, searchParams }: 
           somenteLeitura
         />
       )}
+      {aba === "transferencias" && <AbaTransferencias empresa={{ id: empresaId }} caixas={dados.caixas} periodo={periodo} somenteLeitura />}
     </>
   );
 }
