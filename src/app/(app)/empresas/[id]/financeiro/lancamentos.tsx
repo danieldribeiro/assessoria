@@ -9,12 +9,11 @@ import {
   carregarFaturasConciliadas,
   carregarFaturasPorId,
   carregarLancamentos,
-  carregarTransferencias,
   type BaseFinanceira,
 } from "@/lib/financeiro/consultas";
 import { compararCodigo, recebeLancamento, type ContaCaixa, type ContaPlano, type Contraparte, type Fatura, type Lancamento, type SituacaoLancamento } from "@/lib/financeiro/dominio";
 import { ORDENS, filtrarLancamentos, ordenar, type Filtros, type Ordem } from "@/lib/financeiro/painel";
-import { cancelarCompra, cancelarLancamento, cancelarTransferencia, editarLancamento, lancar, lancarNoCartao, liquidarLancamento, transferir } from "@/server/financeiro";
+import { cancelarCompra, cancelarLancamento, editarLancamento, lancar, lancarNoCartao, liquidarLancamento, transferir } from "@/server/financeiro";
 import { CamposCompraCartao, CamposLancamento, CamposLiquidacao, CamposTransferencia } from "./campos";
 import { textoPeriodo, type Periodo } from "@/lib/financeiro/periodo";
 import { CampoFiltro, FiltroPeriodo, classeFiltro } from "./filtro";
@@ -57,10 +56,7 @@ export async function AbaLancamentos({
   somenteLeitura?: boolean;
 }) {
   const { inicio, fim } = periodo;
-  const [todos, transferencias] = await Promise.all([
-    carregarLancamentos(empresa.id, inicio, fim, criterio),
-    carregarTransferencias(empresa.id, inicio, fim),
-  ]);
+  const todos = await carregarLancamentos(empresa.id, inicio, fim, criterio);
   const filtro = situacao === "ativos" ? "ativos" : situacao && situacao in SITUACOES ? (situacao as SituacaoLancamento) : null;
   const naSituacao = todos.filter((l) => !filtro || (filtro === "ativos" ? l.situacao !== "cancelado" : l.situacao === filtro));
   const dataDaLinha = (l: Lancamento) =>
@@ -508,42 +504,6 @@ export async function AbaLancamentos({
         )}
       </Cartao>
 
-      <Cartao>
-        <CabecalhoCartao titulo="Transferências entre contas" contagem={transferencias.length} />
-        {transferencias.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-slate-500">Nenhuma transferência neste período.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {transferencias.map((x) => (
-              <li key={x.id} className={cx("flex items-center justify-between gap-3 px-5 py-2.5 text-sm", x.situacao === "cancelado" && "text-slate-400")}>
-                <span className="min-w-0">
-                  <span className={x.situacao === "cancelado" ? "line-through" : "text-slate-900"}>
-                    {nomeCaixa.get(x.conta_origem_id)} → {nomeCaixa.get(x.conta_destino_id)}
-                  </span>
-                  <span className="block text-xs text-slate-500">
-                    {formatarData(x.data)}
-                    {x.descricao && ` · ${x.descricao}`}
-                    {x.situacao === "cancelado" && " · cancelada"}
-                  </span>
-                </span>
-                <span className="flex items-center gap-2">
-                  <span className="tabular-nums">{moeda(x.valor)}</span>
-                  {!somenteLeitura && x.situacao === "realizado" && (
-                    <BotaoAcao
-                      acao={cancelarTransferencia.bind(null, x.id)}
-                      pergunta="Cancelar esta transferência? Os saldos das duas contas voltam ao que eram. Isso não pode ser desfeito."
-                      aviso="Transferência cancelada"
-                      className="rounded-md px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      Cancelar
-                    </BotaoAcao>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Cartao>
     </div>
   );
 }

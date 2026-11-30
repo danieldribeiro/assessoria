@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Boxes, CalendarClock, ChartPie, ClipboardList, ChevronRight, CookingPot, CreditCard, FileInput, FileText, Landmark, LayoutDashboard, ListTree, PackageX, ReceiptText, Scale, Store, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, ArrowRightLeft, Boxes, CalendarClock, ChartPie, ClipboardList, ChevronRight, CookingPot, CreditCard, FileInput, FileText, Landmark, LayoutDashboard, ListTree, PackageX, ReceiptText, Scale, Store, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { classeBotao, cx } from "@/components/ui";
 import { hoje } from "@/lib/datas";
@@ -18,6 +18,7 @@ import { HORIZONTES } from "@/lib/financeiro/projecao";
 import { AbaLancamentos } from "./lancamentos";
 import { AbaNotas } from "./notas";
 import { AbaPerdas } from "./perdas";
+import { AbaTransferencias } from "./transferencias";
 import { AbaPainel, lerFiltros } from "./painel";
 import { AbaPlanoContas } from "./plano-contas";
 import { AbaResultado } from "./resultado";
@@ -39,6 +40,7 @@ const GRUPOS: { nome: string; abas: Aba[] }[] = [
     abas: [
       { aba: "apagar", nome: "A pagar e receber", icone: CalendarClock },
       { aba: "lancamentos", nome: "Lançamentos", icone: ReceiptText },
+      { aba: "transferencias", nome: "Transferências", icone: ArrowRightLeft },
       { aba: "cartoes", nome: "Cartões", icone: CreditCard, recurso: "cartoes" },
       { aba: "extratos", nome: "Extratos", icone: FileText, recurso: "extratos" },
     ],
@@ -164,6 +166,7 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
               ordem={ordem}
             />
           )}
+          {aba === "transferencias" && <AbaTransferencias empresa={empresa} caixas={dados.caixas} periodo={periodo} />}
           {aba === "cartoes" && (
             <AbaCartoes {...dados} periodo={periodo} cartao={dados.cartoes.some((c) => c.id === valor("cartao")) ? valor("cartao")! : null} />
           )}
