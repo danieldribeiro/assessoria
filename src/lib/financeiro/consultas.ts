@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import type { Cartao, ContaCaixa, ContaPlano, Contraparte, Extrato, Fatura, Lancamento, Movimento, Saldo, Transferencia } from "@/lib/financeiro/dominio";
 import { diaAnterior, resumoContagem, variacoesEstoque, type Contagem, type ItemEstoque, type LinhaContagem, type LinhaFicha, type LinhaVenda, type Produto, type VendaMes } from "@/lib/financeiro/estoque";
@@ -28,7 +29,8 @@ async function carregarEmpresa(supabase: Awaited<ReturnType<typeof criarCliente>
   return { data: (data ?? null) as Record<string, unknown> | null };
 }
 
-export async function carregarBaseFinanceira(empresaId: string, origem: "equipe" | "central" = "equipe") {
+// cache: o título da página (generateMetadata) e a página usam a mesma leitura no mesmo carregamento.
+export const carregarBaseFinanceira = cache(async (empresaId: string, origem: "equipe" | "central" = "equipe") => {
   const supabase = await criarCliente();
   const [
     { data: empresa },
@@ -70,7 +72,7 @@ export async function carregarBaseFinanceira(empresaId: string, origem: "equipe"
     // Recursos das migrations 0009, 0010 e 0011: só aparecem depois de aplicadas.
     recursos: { fornecedores: !e3, extratos: !e4, cartoes: !e5, estoque: !e6, fichas: !e7 },
   };
-}
+});
 
 export type BaseFinanceira = Awaited<ReturnType<typeof carregarBaseFinanceira>>;
 

@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ArrowRightLeft, Boxes, CalendarClock, ChartPie, ClipboardList, ChevronRight, CookingPot, CreditCard, FileInput, FileText, Landmark, LayoutDashboard, ListTree, PackageX, ReceiptText, Scale, Store, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { LinkPendente } from "@/components/link-pendente";
 import { classeBotao, cx } from "@/components/ui";
 import { hoje } from "@/lib/datas";
 import { carregarBaseFinanceira } from "@/lib/financeiro/consultas";
@@ -139,6 +140,7 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
                         >
                           <a.icone className={cx("size-4 shrink-0", ativa ? "text-marca-600" : "text-slate-400")} />
                           {a.nome}
+                          <LinkPendente />
                         </Link>
                       </li>
                     );

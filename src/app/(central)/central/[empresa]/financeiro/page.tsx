@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ArrowRightLeft, CalendarClock, LayoutDashboard, ReceiptText, Scale, type LucideIcon } from "lucide-react";
 import Link from "next/link";
+import { LinkPendente } from "@/components/link-pendente";
 import { notFound } from "next/navigation";
 import { LogoEmpresa, cx } from "@/components/ui";
 import { empresaDaCentral, financeiroNaCentral, perfilAtual } from "@/lib/central";
@@ -73,6 +74,7 @@ export default async function PaginaCentralFinanceiro({ params, searchParams }: 
                 >
                   <a.icone className={cx("size-4 shrink-0", ativa ? "text-marca-600" : "text-slate-400")} />
                   {a.nome}
+                  <LinkPendente />
                 </Link>
               </li>
             );
