@@ -3,8 +3,8 @@ import Link from "next/link";
 import { LinkPendente } from "@/components/link-pendente";
 import { classeBotao, cx } from "@/components/ui";
 import { hoje } from "@/lib/datas";
-import { carregarBaseFinanceira } from "@/lib/financeiro/consultas";
-import { AbaAPagar } from "./apagar";
+import { carregarBaseFinanceira, contarMovimentosPendentes, contarNotasAguardando } from "@/lib/financeiro/consultas";
+import { AbaAPagar, carregarVencidas } from "./apagar";
 import { AbaCartoes } from "./cartoes";
 import { AbaCmv } from "./cmv";
 import { AbaContasCaixa } from "./contas-caixa";
@@ -92,6 +92,17 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
   const aba = abas.some((a) => a.aba === valor("aba")) ? valor("aba")! : "painel";
   const filtros = lerFiltros(valor, dados.contas, dados.caixas, dados.contrapartes);
   const ordem = (valor("ordem") ?? "") in ORDENS ? (valor("ordem") as Ordem) : "recentes";
+  // Bolinha vermelha com o número de pendências em cada aba que tem o que fazer.
+  const [vencidas, notasAguardando, movimentosPendentes] = await Promise.all([
+    carregarVencidas(empresa.id, dados.recursos).then((g) => g?.itens.length ?? 0),
+    disponivel.notas ? contarNotasAguardando(empresa.id) : 0,
+    disponivel.extratos ? contarMovimentosPendentes(empresa.id) : 0,
+  ]);
+  const pendencias: Record<string, { n: number; rotulo: string }> = {
+    apagar: { n: vencidas, rotulo: vencidas === 1 ? "conta vencida" : "contas vencidas" },
+    notas: { n: notasAguardando, rotulo: notasAguardando === 1 ? "nota aguardando recebimento" : "notas aguardando recebimento" },
+    extratos: { n: movimentosPendentes, rotulo: movimentosPendentes === 1 ? "movimentação a conciliar" : "movimentações a conciliar" },
+  };
 
   return (
     <>
@@ -141,6 +152,7 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
                         >
                           <a.icone className={cx("size-4 shrink-0", ativa ? "text-marca-600" : "text-slate-400")} />
                           {a.nome}
+                          <Contador {...pendencias[a.aba]} />
                           <LinkPendente />
                         </Link>
                       </li>
@@ -193,5 +205,19 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
         </div>
       </div>
     </>
+  );
+}
+
+// Bolinha vermelha com o número, como nos ícones do celular. Some quando não há pendência.
+function Contador({ n, rotulo }: { n?: number; rotulo?: string }) {
+  if (!n) return null;
+  return (
+    <span
+      className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[0.6875rem] font-semibold leading-none text-white tabular-nums"
+      title={`${n} ${rotulo}`}
+      aria-label={`${n} ${rotulo}`}
+    >
+      {n > 99 ? "99+" : n}
+    </span>
   );
 }
