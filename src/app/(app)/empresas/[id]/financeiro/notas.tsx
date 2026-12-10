@@ -1,6 +1,7 @@
 import { FileText, PackageCheck, ReceiptText, X } from "lucide-react";
 import { AnexarArquivoNota } from "@/components/arquivo-nota";
 import { BotaoAcao } from "@/components/controles";
+import { VerArquivoNota } from "@/components/ver-arquivo-nota";
 import { PainelLateral } from "@/components/painel-lateral";
 import { CabecalhoCartao, Campo, Cartao, Entrada, Etiqueta, Vazio, classeBotao, classeTabela as t } from "@/components/ui";
 import { hoje } from "@/lib/datas";
@@ -243,10 +244,7 @@ export async function AbaNotas({
                         <ul className="flex flex-wrap gap-2">
                           {n.arquivos.map((a) => (
                             <li key={a.id} className="flex items-center gap-1 rounded-lg border border-slate-200 bg-superficie py-1 pr-1 pl-2.5 text-xs">
-                              <a href={`/api/notas-fiscais/${a.id}`} target="_blank" rel="noopener" className="flex items-center gap-1 font-medium text-marca-700 hover:underline">
-                                <FileText className="size-3.5" />
-                                <span className="max-w-56 truncate">{a.nome_arquivo}</span>
-                              </a>
+                              <VerArquivoNota arquivo={a} titulo={`${n.tipo === "servico" ? "NFS" : "NF"} ${n.numero ?? "s/n"} · ${n.emitente_nome}`} />
                               <BotaoAcao
                                 acao={apagarArquivoNota.bind(null, a.id)}
                                 pergunta={`Apagar o arquivo ${a.nome_arquivo} desta nota?`}

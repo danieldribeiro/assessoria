@@ -29,6 +29,8 @@ export async function proxy(request: NextRequest) {
   if (caminho.startsWith("/api/mcp") || caminho.startsWith("/.well-known/")) return NextResponse.next();
   // Aviso de "fora do ar": o serviço de monitoramento chama sem login.
   if (caminho === "/api/saude") return NextResponse.next();
+  // Entrada automática de notas fiscais: a rotina do e-mail chama com a chave própria (AXIS_NOTAS_SEGREDO), sem login.
+  if (caminho === "/api/notas-fiscais/receber") return NextResponse.next();
 
   let response = NextResponse.next({ request });
 

@@ -532,20 +532,42 @@ export async function carregarNotasParaLancar(empresaId: string, desde: string):
 }
 
 // A nota de cada lançamento (para mostrar na lista e abrir na edição). Lançamento pode pagar mais de uma nota.
-export type NotaDoLancamento = { id: string; tipo: "produto" | "servico"; numero: string | null; entrada: string | null; emitente_nome: string; valor_total: number };
+export type NotaDoLancamento = {
+  id: string;
+  tipo: "produto" | "servico";
+  numero: string | null;
+  entrada: string | null;
+  emitente_nome: string;
+  valor_total: number;
+  arquivos: { id: string; nome_arquivo: string }[]; // 0029
+};
 export async function carregarNotasDosLancamentos(empresaId: string, lancamentos: string[]): Promise<Map<string, NotaDoLancamento[]>> {
   const mapa = new Map<string, NotaDoLancamento[]>();
   if (!lancamentos.length) return mapa;
   const supabase = await criarCliente();
+  let com0029 = true;
   for (let i = 0; i < lancamentos.length; i += 300) {
-    const { data, error } = await supabase
-      .from("fin_estoque_notas_lancamentos")
-      .select("lancamento_id, nota:fin_estoque_notas(id, tipo, numero, entrada, emitente_nome, valor_total)")
-      .eq("empresa_id", empresaId)
-      .in("lancamento_id", lancamentos.slice(i, i + 300));
+    const consulta = () =>
+      supabase
+        .from("fin_estoque_notas_lancamentos")
+        .select(
+          (`lancamento_id, nota:fin_estoque_notas(id, tipo, numero, entrada, emitente_nome, valor_total` +
+            (com0029 ? ", arquivos:fin_notas_arquivos(id, nome_arquivo))" : ")")) as "*",
+        )
+        .eq("empresa_id", empresaId)
+        .in("lancamento_id", lancamentos.slice(i, i + 300));
+    let { data, error } = await consulta();
+    if (error && com0029 && /fin_notas_arquivos/.test(error.message)) {
+      com0029 = false;
+      ({ data, error } = await consulta());
+    }
     if (error) return mapa; // antes da 0026, ou sem permissão de ler as notas: a lista fica sem
-    for (const x of (data ?? []) as unknown as { lancamento_id: string; nota: NotaDoLancamento | null }[]) {
-      if (x.nota) mapa.set(x.lancamento_id, [...(mapa.get(x.lancamento_id) ?? []), { ...x.nota, valor_total: centavos(x.nota.valor_total) }]);
+    for (const x of (data ?? []) as unknown as { lancamento_id: string; nota: (NotaDoLancamento & { valor_total: unknown }) | null }[]) {
+      if (x.nota)
+        mapa.set(x.lancamento_id, [
+          ...(mapa.get(x.lancamento_id) ?? []),
+          { ...x.nota, valor_total: centavos(x.nota.valor_total), arquivos: x.nota.arquivos ?? [] },
+        ]);
     }
   }
   return mapa;
