@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ChevronRight, CircleCheck, CreditCard, FileInput, Landmark, Pencil, Plus, ReceiptText } from "lucide-react";
 import { BotaoAcao } from "@/components/controles";
+import { VerArquivoNota } from "@/components/ver-arquivo-nota";
 import { PainelLateral, PainelLeitura } from "@/components/painel-lateral";
 import { CabecalhoCartao, Cartao, Etiqueta, Vazio, classeBotao, cx, classeTabela as t, type Tom } from "@/components/ui";
 import Link from "next/link";
@@ -411,6 +412,15 @@ export async function AbaLancamentos({
                           <FileInput className="size-3.5" />
                           {n.tipo === "servico" ? "NFS" : "NF"} {n.numero ?? "s/n"} ·{" "}
                           {n.entrada ? `recebida ${formatarData(n.entrada)}` : <span className="text-amber-700">aguardando recebimento</span>}
+                          {(n.arquivos.find((a) => /\.pdf$/i.test(a.nome_arquivo)) ?? n.arquivos[0]) && (
+                            <span className="ml-1">
+                              <VerArquivoNota
+                                arquivo={n.arquivos.find((a) => /\.pdf$/i.test(a.nome_arquivo)) ?? n.arquivos[0]}
+                                titulo={`${n.tipo === "servico" ? "NFS" : "NF"} ${n.numero ?? "s/n"} · ${n.emitente_nome}`}
+                                rotulo="ver nota"
+                              />
+                            </span>
+                          )}
                         </span>
                       ))}
                       {l.fatura_id && (
