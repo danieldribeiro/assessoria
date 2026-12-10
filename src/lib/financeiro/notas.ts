@@ -360,7 +360,8 @@ export type NotaEnviada = {
   numero: string | null;
   serie: string | null;
   emissao: string | null;
-  entrada: string;
+  entrada: string | null; // recebimento da mercadoria = competência; vazio = aguardando recebimento (0029)
+  pedido: string | null; // 0029
   contraparte_id: string | null;
   emitente_documento: string | null;
   emitente_nome: string;
@@ -382,13 +383,13 @@ const reais = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currenc
 // Confere a nota antes de gravar (no navegador e de novo no servidor). Devolve o motivo, ou null quando está tudo certo.
 export function conferirNota(n: NotaEnviada): string | null {
   if (n.tipo !== "produto" && n.tipo !== "servico") return "Tipo de nota inválido.";
-  if (!DATA.test(n.entrada ?? "")) return "Informe a data de entrada no estoque.";
+  if (n.entrada && !DATA.test(n.entrada)) return "Data de recebimento inválida.";
   if (n.emissao && !DATA.test(n.emissao)) return "Data de emissão inválida.";
   if (!n.emitente_nome?.trim()) return "Informe o fornecedor.";
   if (!Number.isInteger(n.valor_total) || n.valor_total <= 0) return "Informe o valor total da nota.";
   if (!Number.isInteger(n.valor_frete) || n.valor_frete < 0) return "Frete inválido.";
   if (n.tipo === "produto") {
-    if (!n.itens.length) return "A nota de produtos precisa de ao menos um item.";
+    // Sem itens (compra que não é de estoque, ou empresa sem estoque): vale o total da nota.
     for (const [k, i] of n.itens.entries()) {
       const nome = i.descricao?.trim() || `item ${k + 1}`;
       if (!i.descricao?.trim()) return `Informe a descrição do item ${k + 1}.`;
@@ -398,7 +399,7 @@ export function conferirNota(n: NotaEnviada): string | null {
       if (i.criar_insumo && !i.criar_insumo.nome.trim()) return `Informe o nome do insumo novo de ${nome}.`;
     }
     const soma = n.itens.reduce((s, i) => s + i.valor, 0) + n.valor_frete;
-    if (Math.abs(soma - n.valor_total) > 100) {
+    if (n.itens.length && Math.abs(soma - n.valor_total) > 100) {
       return `Os itens com o frete somam ${reais(soma)}, mas o total da nota é ${reais(n.valor_total)}. Confira os valores.`;
     }
   } else if (n.itens.length) return "A nota de serviço não tem itens.";
@@ -428,3 +429,37 @@ export function conferirNota(n: NotaEnviada): string | null {
 
 // De-para: a chave do item no fornecedor (código, ou a descrição em minúsculas).
 export const chaveItemNota = (i: Pick<ItemNota, "codigo" | "descricao">) => (i.codigo?.trim() ? i.codigo.trim() : i.descricao.trim().toLowerCase());
+
+// Como a nota aparece na escolha do lançamento: número, fornecedor, pedido, recebimento e valor. Cada rótulo é único
+// (a escolha é pelo texto).
+export function rotuloNotaFiscal(n: {
+  id: string;
+  tipo: "produto" | "servico";
+  numero: string | null;
+  pedido: string | null;
+  emitente_nome: string;
+  entrada: string | null;
+  valor_total: number; // centavos
+}) {
+  const data = (iso: string) => iso.split("-").reverse().join("/");
+  return [
+    `${n.tipo === "servico" ? "NFS" : "NF"} ${n.numero ?? "s/n"}`,
+    n.emitente_nome,
+    n.pedido ? `pedido ${n.pedido}` : null,
+    n.entrada ? `recebida ${data(n.entrada)}` : "aguardando recebimento",
+    reais(n.valor_total),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Rótulos únicos: notas iguais no texto ganham um sufixo.
+export function opcoesNotaFiscal<T extends Parameters<typeof rotuloNotaFiscal>[0]>(notas: T[]) {
+  const vistos = new Map<string, number>();
+  return notas.map((n) => {
+    const base = rotuloNotaFiscal(n);
+    const k = (vistos.get(base) ?? 0) + 1;
+    vistos.set(base, k);
+    return { id: n.id, rotulo: k > 1 ? `${base} (${k})` : base, entrada: n.entrada };
+  });
+}

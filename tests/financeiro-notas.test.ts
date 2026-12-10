@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   centavosXml,
   conferirNota,
+  opcoesNotaFiscal,
+  rotuloNotaFiscal,
   custosDosItens,
   duplicatasOuUnica,
   lerNotaFiscal,
@@ -142,7 +144,7 @@ describe("rateio", () => {
 
 describe("pagamento no cartão", () => {
   const base: NotaEnviada = {
-    tipo: "servico", chave: null, numero: "9", serie: null, emissao: "2026-11-14", entrada: "2026-11-15", contraparte_id: null,
+    tipo: "servico", chave: null, numero: "9", serie: null, emissao: "2026-11-14", entrada: "2026-11-15", pedido: null, contraparte_id: null,
     emitente_documento: null, emitente_nome: "Fornecedor", valor_total: 300, valor_frete: 0, nota_produto_id: null, remessa: null,
     origem: "manual", arquivo_nome: null, informacoes: null, observacoes: null, itens: [],
     financeiro: { modo: "cartao", cartao_id: "c1", conta_id: "k1", data_compra: "2026-11-14", parcelas: 3, primeira_fatura: null },
@@ -159,5 +161,41 @@ describe("pagamento no cartão", () => {
     expect(conferirNota(com({ parcelas: 301 }))).toMatch(/Parcelas|pequeno/);
     expect(conferirNota({ ...com({ parcelas: 4 }), valor_total: 3 })).toMatch(/pequeno demais/);
     expect(conferirNota(com({ primeira_fatura: "12/2026" }))).toMatch(/fatura/);
+  });
+});
+
+describe("nota aguardando recebimento e nota sem itens (0029)", () => {
+  const base: NotaEnviada = {
+    tipo: "produto", chave: null, numero: "35720", serie: null, emissao: "2026-10-20", entrada: null, pedido: "143713", contraparte_id: null,
+    emitente_documento: null, emitente_nome: "Fornecedor", valor_total: 173619, valor_frete: 0, nota_produto_id: null, remessa: null,
+    origem: "manual", arquivo_nome: null, informacoes: null, observacoes: null, itens: [], financeiro: { modo: "nenhum" },
+  };
+
+  it("aceita nota sem recebimento e sem itens", () => {
+    expect(conferirNota(base)).toBeNull();
+    expect(conferirNota({ ...base, entrada: "2026-10-21" })).toBeNull();
+  });
+
+  it("recusa data de recebimento inválida", () => {
+    expect(conferirNota({ ...base, entrada: "21/10/2026" })).toMatch(/recebimento/);
+  });
+
+  it("com itens, a soma ainda precisa bater com o total", () => {
+    const item = { codigo: null, descricao: "Café", unidade: "kg", quantidade: 1, valor: 1000, item_id: null, fator: 1, criar_insumo: null };
+    expect(conferirNota({ ...base, itens: [item] })).toMatch(/somam/);
+    expect(conferirNota({ ...base, valor_total: 1000, itens: [item] })).toBeNull();
+  });
+});
+
+describe("nota na escolha do lançamento", () => {
+  const n = { id: "a", tipo: "produto" as const, numero: "35720", pedido: "143713", emitente_nome: "GC Fornecedor", entrada: "2026-10-21", valor_total: 173619 };
+  it("mostra número, fornecedor, pedido, recebimento e valor", () => {
+    expect(rotuloNotaFiscal(n)).toBe("NF 35720 · GC Fornecedor · pedido 143713 · recebida 21/10/2026 · R$ 1.736,19".replace(/ /g, " ").replace("R$ ", "R$ "));
+    expect(rotuloNotaFiscal({ ...n, tipo: "servico", pedido: null, entrada: null })).toMatch(/^NFS 35720 · GC Fornecedor · aguardando recebimento/);
+  });
+  it("rótulos repetidos ficam únicos", () => {
+    const o = opcoesNotaFiscal([n, { ...n, id: "b" }]);
+    expect(o[0].rotulo).not.toBe(o[1].rotulo);
+    expect(o[1].entrada).toBe("2026-10-21");
   });
 });
