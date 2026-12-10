@@ -226,12 +226,17 @@ function Linha({
 }
 
 // Aviso do painel: contas vencidas e ainda previstas, com link para a aba. Não depende do período escolhido.
-export async function AvisoVencidas({ empresa, recursos }: { empresa: { id: string }; recursos: { cartoes: boolean } }) {
+// Contas vencidas e ainda previstas (o mesmo grupo "Vencidas" da aba). Também alimenta a bolinha da aba.
+export async function carregarVencidas(empresaId: string, recursos: { cartoes: boolean }) {
   const dia = hoje();
-  const previstos = await carregarPrevistos(empresa.id, somarDiasData(dia, -1));
+  const previstos = await carregarPrevistos(empresaId, somarDiasData(dia, -1));
   const idsFaturas = recursos.cartoes ? [...new Set(previstos.map((l) => l.fatura_id).filter((id): id is string => !!id))] : [];
-  const faturas = await carregarFaturasPorId(empresa.id, idsFaturas);
-  const vencidas = agruparContas(previstos, faturas, dia).find((g) => g.chave === "vencidas");
+  const faturas = await carregarFaturasPorId(empresaId, idsFaturas);
+  return agruparContas(previstos, faturas, dia).find((g) => g.chave === "vencidas") ?? null;
+}
+
+export async function AvisoVencidas({ empresa, recursos }: { empresa: { id: string }; recursos: { cartoes: boolean } }) {
+  const vencidas = await carregarVencidas(empresa.id, recursos);
   if (!vencidas) return null;
   const n = vencidas.itens.length;
   const partes = [vencidas.pagar > 0 && `${moeda(vencidas.pagar)} a pagar`, vencidas.receber > 0 && `${moeda(vencidas.receber)} a receber`].filter(Boolean);

@@ -647,3 +647,27 @@ export async function temPerdaDeProduto(empresaId: string) {
   const { error } = await supabase.from("fin_estoque_perdas").select("grupo", { head: true, count: "exact" }).eq("empresa_id", empresaId).limit(1);
   return !error;
 }
+
+// Quantos itens esperam ação em cada aba (a bolinha vermelha do menu). Tabela que ainda não existe conta zero.
+async function contar(consulta: PromiseLike<{ count: number | null; error: { code?: string; message: string } | null }>) {
+  const { count, error } = await consulta;
+  if (error) {
+    if (semTabela(error) || /entrada|situacao/.test(error.message)) return 0;
+    throw new Error(error.message);
+  }
+  return count ?? 0;
+}
+
+// Notas que chegaram (por e-mail ou cadastradas) e ainda esperam o "Recebi".
+export async function contarNotasAguardando(empresaId: string) {
+  const supabase = await criarCliente();
+  return contar(supabase.from("fin_estoque_notas").select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).is("entrada", null));
+}
+
+// Movimentações de extrato ainda não conciliadas nem ignoradas.
+export async function contarMovimentosPendentes(empresaId: string) {
+  const supabase = await criarCliente();
+  return contar(
+    supabase.from("fin_extrato_movimentos").select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).eq("situacao", "pendente"),
+  );
+}
