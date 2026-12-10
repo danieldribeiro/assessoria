@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { EntradaMoeda } from "@/components/entrada-moeda";
 import { AreaTexto, Campo, Entrada, Selecao } from "@/components/ui";
 import { hoje } from "@/lib/datas";
@@ -203,6 +203,8 @@ export function CamposLancamento({
   contrapartes,
   fixo,
   cartao,
+  notas,
+  notaAtual,
 }: {
   caixas: Opcao[];
   contas: Opcao[];
@@ -210,8 +212,26 @@ export function CamposLancamento({
   contrapartes?: Opcao[] | null;
   fixo?: MovimentoFixo;
   cartao?: string;
+  /** Notas fiscais que o pagamento pode quitar (0026/0029). Sem a lista, o campo não aparece. */
+  notas?: OpcaoNotaFiscal[] | null;
+  notaAtual?: string | null;
 }) {
   const [situacao, setSituacao] = useState<string>(l0?.situacao === "previsto" ? "previsto" : "realizado");
+  const [notaId, setNotaId] = useState(notaAtual ?? "");
+  const nota = notas?.find((n) => n.id === notaId) ?? null;
+  // Nota com a mercadoria recebida: a competência é a data do recebimento (o banco acerta ao ligar).
+  const competencia = (original?: string, rotulo = "Competência", dica = "Mês a que se refere. Vazio = mês da data ao lado") =>
+    nota?.entrada ? (
+      <Campo rotulo={rotulo} dica="Vem da nota: a data em que a mercadoria chegou">
+        <input type="hidden" name="data_competencia" value={nota.entrada} />
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">{nota.entrada.split("-").reverse().join("/")}</p>
+      </Campo>
+    ) : (
+      <Campo rotulo={rotulo} dica={nota ? "A nota ainda aguarda o recebimento: quando você marcar, a competência vai para a data dele" : dica}>
+        <CampoCompetencia original={original} />
+      </Campo>
+    );
+  const campoNota = notas ? <CampoNotaFiscal notas={notas} valor={notaId} original={notaAtual ?? ""} onChange={setNotaId} /> : null;
   const [total, setTotal] = useState(() => moedaParaCampo(fixo ? fixo.valor : l0?.valor_total));
   const totalC = centavosDe(total);
 
@@ -254,10 +274,9 @@ export function CamposLancamento({
         <Campo rotulo="Descrição">
           <Entrada name="descricao" required defaultValue={fixo.descricao} />
         </Campo>
+        {campoNota}
         <div className="grid grid-cols-2 gap-3">
-          <Campo rotulo="Competência" dica="Mês a que se refere. Vazio = mês da data do banco">
-            <CampoCompetencia />
-          </Campo>
+          {competencia(undefined, "Competência", "Mês a que se refere. Vazio = mês da data do banco")}
           <Campo rotulo="Documento" dica="Nota, boleto, recibo (opcional)">
             <Entrada name="documento" defaultValue={fixo.documento ?? ""} />
           </Campo>
@@ -319,12 +338,11 @@ export function CamposLancamento({
                 defaultValue={(l0?.situacao === "previsto" ? l0.data_vencimento : l0?.data_liquidacao) ?? hoje()}
               />
             </Campo>
-            <Campo rotulo="Competência" dica="Mês a que se refere. Vazio = mês da data ao lado">
-              <CampoCompetencia original={l0?.data_competencia} />
-            </Campo>
+            {competencia(l0?.data_competencia)}
           </div>
         </>
       )}
+      {!cartao && campoNota}
       <Campo rotulo="Descrição">
         <Entrada name="descricao" required placeholder="Aluguel de outubro" defaultValue={l0?.descricao} />
       </Campo>
@@ -342,6 +360,48 @@ export function CamposLancamento({
       {juros}
       {!l0 && !cartao && situacao === "previsto" && <CampoRepetir />}
     </>
+  );
+}
+
+// Nota fiscal que o pagamento quita (boleto do fornecedor). Busca por número, fornecedor ou pedido; ao escolher uma
+// nota recebida, a competência passa a ser o recebimento. Vai para o servidor como nota_id (e nota_original, na edição).
+export type OpcaoNotaFiscal = { id: string; rotulo: string; entrada: string | null };
+
+function CampoNotaFiscal({ notas, valor, original, onChange }: { notas: OpcaoNotaFiscal[]; valor: string; original: string; onChange: (id: string) => void }) {
+  const [texto, setTexto] = useState(() => notas.find((n) => n.id === valor)?.rotulo ?? "");
+  const lista = useId();
+  const nota = notas.find((n) => n.id === valor);
+  return (
+    <Campo
+      rotulo="Nota fiscal"
+      dica={
+        nota
+          ? nota.entrada
+            ? "Pagamento ligado à nota. A competência é a data em que a mercadoria chegou."
+            : "Pagamento ligado à nota, que ainda aguarda o recebimento."
+          : texto.trim()
+            ? "Escolha uma nota da lista (digite o número, o fornecedor ou o pedido)."
+            : "Opcional. Só para pagamentos: o boleto de uma compra cadastrada em Notas fiscais."
+      }
+    >
+      <input type="hidden" name="nota_campo" value="1" />
+      <input type="hidden" name="nota_id" value={valor} />
+      <input type="hidden" name="nota_original" value={original} />
+      <Entrada
+        list={lista}
+        value={texto}
+        placeholder="Número, fornecedor ou pedido"
+        onChange={(e) => {
+          setTexto(e.target.value);
+          onChange(notas.find((n) => n.rotulo === e.target.value)?.id ?? "");
+        }}
+      />
+      <datalist id={lista}>
+        {notas.map((n) => (
+          <option key={n.id} value={n.rotulo} />
+        ))}
+      </datalist>
+    </Campo>
   );
 }
 

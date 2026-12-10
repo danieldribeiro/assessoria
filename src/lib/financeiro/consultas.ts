@@ -428,7 +428,8 @@ export type NotaCompra = {
   numero: string | null;
   serie: string | null;
   emissao: string | null;
-  entrada: string;
+  entrada: string | null; // vazio = aguardando recebimento (0029)
+  pedido: string | null; // 0029
   contraparte_id: string | null;
   emitente_documento: string | null;
   emitente_nome: string;
@@ -441,24 +442,40 @@ export type NotaCompra = {
   observacoes: string | null;
   itens: LinhaNota[];
   lancamentos: string[];
+  arquivos: { id: string; nome_arquivo: string }[]; // 0029
 };
 
 const centavos = (v: unknown) => Math.round(Number(v ?? 0) * 100);
 
-// Notas com entrada a partir da data (a tela mostra os últimos meses). null = a 0026 ainda não foi aplicada.
-export async function carregarNotas(empresaId: string, desde: string): Promise<NotaCompra[] | null> {
+// Notas com recebimento a partir da data (a tela mostra os últimos meses) e as que aguardam recebimento.
+// null = a 0026 ainda não foi aplicada. versao0029: a 0029 já está no banco (arquivos, pedido, recebimento opcional).
+export async function carregarNotas(empresaId: string, desde: string): Promise<{ notas: NotaCompra[]; versao0029: boolean } | null> {
   const supabase = await criarCliente();
-  const { data, error } = await supabase
-    .from("fin_estoque_notas")
-    .select("*, itens:fin_estoque_notas_itens(*), lancamentos:fin_estoque_notas_lancamentos(lancamento_id)")
-    .eq("empresa_id", empresaId)
-    .gte("entrada", desde)
-    .order("entrada", { ascending: false })
-    .order("criado_em", { ascending: false });
+  const consulta = (com0029: boolean) =>
+    supabase
+      .from("fin_estoque_notas")
+      .select(
+        (`*, itens:fin_estoque_notas_itens(*), lancamentos:fin_estoque_notas_lancamentos(lancamento_id)` +
+          (com0029 ? ", arquivos:fin_notas_arquivos(id, nome_arquivo, enviado_em)" : "")) as "*",
+      )
+      .eq("empresa_id", empresaId)
+      .or(`entrada.gte.${desde},entrada.is.null`)
+      .order("entrada", { ascending: false, nullsFirst: true })
+      .order("criado_em", { ascending: false });
+  let versao0029 = true;
+  let { data, error } = await consulta(true);
+  if (error && !semTabela(error) && /fin_notas_arquivos/.test(error.message)) {
+    versao0029 = false;
+    ({ data, error } = await consulta(false));
+  }
   if (semTabela(error)) return null;
   if (error) throw new Error(error.message);
-  return (data ?? []).map(({ itens, lancamentos, ...n }) => ({
-    ...(n as Omit<NotaCompra, "itens" | "lancamentos">),
+  const notas = ((data ?? []) as Record<string, unknown>[]).map(({ itens, lancamentos, arquivos, ...n }) => ({
+    ...(n as Omit<NotaCompra, "itens" | "lancamentos" | "arquivos">),
+    pedido: (n.pedido as string | null | undefined) ?? null,
+    arquivos: ((arquivos ?? []) as { id: string; nome_arquivo: string; enviado_em: string }[])
+      .sort((a, b) => a.enviado_em.localeCompare(b.enviado_em))
+      .map(({ id, nome_arquivo }) => ({ id, nome_arquivo })),
     valor_total: centavos(n.valor_total),
     valor_frete: centavos(n.valor_frete),
     itens: ((itens ?? []) as Record<string, unknown>[])
@@ -474,6 +491,64 @@ export async function carregarNotas(empresaId: string, desde: string): Promise<N
       .sort((a, b) => a.ordem - b.ordem),
     lancamentos: ((lancamentos ?? []) as { lancamento_id: string }[]).map((l) => l.lancamento_id),
   }));
+  return { notas, versao0029 };
+}
+
+// Notas para escolher no lançamento (o boleto que paga a nota): as que aguardam recebimento e as recebidas a partir da
+// data. Vazio antes da 0026.
+export type NotaParaLancar = {
+  id: string;
+  tipo: "produto" | "servico";
+  numero: string | null;
+  pedido: string | null;
+  emitente_nome: string;
+  emissao: string | null;
+  entrada: string | null;
+  valor_total: number; // centavos
+};
+export async function carregarNotasParaLancar(empresaId: string, desde: string): Promise<NotaParaLancar[]> {
+  const supabase = await criarCliente();
+  const consulta = (com0029: boolean) =>
+    supabase
+      .from("fin_estoque_notas")
+      .select(`id, tipo, numero, emitente_nome, emissao, entrada, valor_total${com0029 ? ", pedido" : ""}`)
+      .eq("empresa_id", empresaId)
+      .or(`entrada.gte.${desde},entrada.is.null`)
+      .order("entrada", { ascending: false, nullsFirst: true })
+      .limit(500);
+  let { data, error } = await consulta(true);
+  if (error && !semTabela(error) && /pedido/.test(error.message)) ({ data, error } = await consulta(false));
+  if (error) return [];
+  return ((data ?? []) as unknown as Record<string, unknown>[]).map((n) => ({
+    id: n.id as string,
+    tipo: n.tipo as "produto" | "servico",
+    numero: (n.numero as string | null) ?? null,
+    pedido: (n.pedido as string | null | undefined) ?? null,
+    emitente_nome: n.emitente_nome as string,
+    emissao: (n.emissao as string | null) ?? null,
+    entrada: (n.entrada as string | null) ?? null,
+    valor_total: centavos(n.valor_total),
+  }));
+}
+
+// A nota de cada lançamento (para mostrar na lista e abrir na edição). Lançamento pode pagar mais de uma nota.
+export type NotaDoLancamento = { id: string; tipo: "produto" | "servico"; numero: string | null; entrada: string | null; emitente_nome: string; valor_total: number };
+export async function carregarNotasDosLancamentos(empresaId: string, lancamentos: string[]): Promise<Map<string, NotaDoLancamento[]>> {
+  const mapa = new Map<string, NotaDoLancamento[]>();
+  if (!lancamentos.length) return mapa;
+  const supabase = await criarCliente();
+  for (let i = 0; i < lancamentos.length; i += 300) {
+    const { data, error } = await supabase
+      .from("fin_estoque_notas_lancamentos")
+      .select("lancamento_id, nota:fin_estoque_notas(id, tipo, numero, entrada, emitente_nome, valor_total)")
+      .eq("empresa_id", empresaId)
+      .in("lancamento_id", lancamentos.slice(i, i + 300));
+    if (error) return mapa; // antes da 0026, ou sem permissão de ler as notas: a lista fica sem
+    for (const x of (data ?? []) as unknown as { lancamento_id: string; nota: NotaDoLancamento | null }[]) {
+      if (x.nota) mapa.set(x.lancamento_id, [...(mapa.get(x.lancamento_id) ?? []), { ...x.nota, valor_total: centavos(x.nota.valor_total) }]);
+    }
+  }
+  return mapa;
 }
 
 export type DeParaNota = { fornecedor: string; chave: string; item_id: string | null; fator: number; ignorar: boolean };

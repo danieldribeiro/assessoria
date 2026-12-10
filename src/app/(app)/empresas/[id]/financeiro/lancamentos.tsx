@@ -1,16 +1,21 @@
-import { ArrowLeftRight, ChevronRight, CircleCheck, CreditCard, Landmark, Pencil, Plus, ReceiptText } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, CircleCheck, CreditCard, FileInput, Landmark, Pencil, Plus, ReceiptText } from "lucide-react";
 import { BotaoAcao } from "@/components/controles";
 import { PainelLateral, PainelLeitura } from "@/components/painel-lateral";
 import { CabecalhoCartao, Cartao, Etiqueta, Vazio, classeBotao, cx, classeTabela as t, type Tom } from "@/components/ui";
 import Link from "next/link";
-import { formatarData, formatarMes, formatarValor } from "@/lib/datas";
+import { formatarData, formatarMes, formatarValor, hoje } from "@/lib/datas";
 import {
   carregarConciliados,
   carregarFaturasConciliadas,
   carregarFaturasPorId,
   carregarLancamentos,
+  carregarNotasDosLancamentos,
+  carregarNotasParaLancar,
   type BaseFinanceira,
+  type NotaDoLancamento,
 } from "@/lib/financeiro/consultas";
+import { opcoesNotaFiscal, rotuloNotaFiscal } from "@/lib/financeiro/notas";
+import { somarMeses } from "@/lib/financeiro/periodo";
 import { compararCodigo, recebeLancamento, type ContaCaixa, type ContaPlano, type Contraparte, type Fatura, type Lancamento, type SituacaoLancamento } from "@/lib/financeiro/dominio";
 import { ORDENS, filtrarLancamentos, ordenar, type Filtros, type Ordem } from "@/lib/financeiro/painel";
 import { cancelarCompra, cancelarLancamento, editarLancamento, lancar, lancarNoCartao, liquidarLancamento, transferir } from "@/server/financeiro";
@@ -73,7 +78,18 @@ export async function AbaLancamentos({
     ...filtrosAtivos(filtros, contas, caixas, contrapartes),
     ...(criterio === "competencia" ? [{ chaves: ["data"], rotulo: "Pela competência" }] : []),
   ];
-  const conciliados = recursos.extratos ? await carregarConciliados(empresa.id, lancamentos.map((l) => l.id)) : new Set<string>();
+  const [conciliados, notasDe, notasLancar] = await Promise.all([
+    recursos.extratos ? carregarConciliados(empresa.id, lancamentos.map((l) => l.id)) : Promise.resolve(new Set<string>()),
+    recursos.estoque ? carregarNotasDosLancamentos(empresa.id, lancamentos.map((l) => l.id)) : Promise.resolve(new Map<string, NotaDoLancamento[]>()),
+    recursos.estoque && !somenteLeitura ? carregarNotasParaLancar(empresa.id, `${somarMeses(hoje().slice(0, 7), -6)}-01`) : Promise.resolve([]),
+  ]);
+  // Campo "Nota fiscal" no formulário: só quando a empresa tem notas. Na edição, a nota já ligada entra mesmo se for antiga.
+  const opcoesNota = notasLancar.length ? opcoesNotaFiscal(notasLancar) : null;
+  const opcoesNotaEdicao = (l: Lancamento) => {
+    const atual = notasDe.get(l.id)?.[0];
+    if (!atual || opcoesNota?.some((o) => o.id === atual.id)) return opcoesNota;
+    return [...(opcoesNota ?? []), { id: atual.id, rotulo: rotuloNotaFiscal({ ...atual, pedido: null }), entrada: atual.entrada }];
+  };
 
   // Pela data de pagamento ou vencimento, as compras no cartão ficam juntas: uma linha por fatura, como o banco
   // mostra, e as compras aparecem ao clicar. Pela competência, cada compra fica no mês em que foi feita.
@@ -216,7 +232,7 @@ export async function AbaLancamentos({
                   rotuloSalvar="Lançar"
                   aviso="Lançamento registrado"
                 >
-                  <CamposLancamento caixas={opcoesCaixa} contas={opcoesConta} contrapartes={opcoesContraparte()} />
+                  <CamposLancamento caixas={opcoesCaixa} contas={opcoesConta} contrapartes={opcoesContraparte()} notas={opcoesNota} />
                 </PainelLateral>
               </div>
           )
@@ -390,6 +406,13 @@ export async function AbaLancamentos({
                         })}
                       </span>
                       {l.observacoes && <span className="mt-0.5 block whitespace-pre-line text-xs italic text-slate-500">{l.observacoes}</span>}
+                      {notasDe.get(l.id)?.map((n) => (
+                        <span key={n.id} className="mt-1 flex items-center gap-1 text-xs text-slate-500" title="Nota fiscal ligada a este pagamento">
+                          <FileInput className="size-3.5" />
+                          {n.tipo === "servico" ? "NFS" : "NF"} {n.numero ?? "s/n"} ·{" "}
+                          {n.entrada ? `recebida ${formatarData(n.entrada)}` : <span className="text-amber-700">aguardando recebimento</span>}
+                        </span>
+                      ))}
                       {l.fatura_id && (
                         <span className="mt-1 flex items-center gap-1 text-xs text-slate-500" title="Compra no cartão: a fatura decide a situação e as datas">
                           <CreditCard className="size-3.5" />
@@ -453,6 +476,8 @@ export async function AbaLancamentos({
                           <CamposLancamento
                             {...opcoesEdicao(l)}
                             lancamento={l}
+                            notas={l.fatura_id ? null : opcoesNotaEdicao(l)}
+                            notaAtual={notasDe.get(l.id)?.[0]?.id ?? null}
                             contrapartes={opcoesContraparte(l.contraparte_id)}
                             cartao={l.fatura_id ? (l.situacao === "realizado" ? "Compra no cartão, em fatura já paga." : "Compra no cartão, em fatura aberta.") : undefined}
                           />

@@ -3,7 +3,8 @@ import Link from "next/link";
 import { BotaoAcao } from "@/components/controles";
 import { PainelLateral } from "@/components/painel-lateral";
 import { AreaTexto, CabecalhoCartao, Campo, Cartao, Etiqueta, Vazio, classeBotao, cx, classeTabela as t, type Tom } from "@/components/ui";
-import { formatarData, formatarValor } from "@/lib/datas";
+import { formatarData, formatarValor, hoje } from "@/lib/datas";
+import { opcoesNotaFiscal } from "@/lib/financeiro/notas";
 import {
   type BaseFinanceira,
   carregarConciliados,
@@ -12,6 +13,7 @@ import {
   carregarFaturasConciliadas,
   carregarLancamentos,
   carregarMovimentosExtrato,
+  carregarNotasParaLancar,
   carregarSaldos,
   carregarTransferencias,
 } from "@/lib/financeiro/consultas";
@@ -20,7 +22,7 @@ import { candidatosFatura, totalDaFatura } from "@/lib/financeiro/cartao";
 import { candidatosConciliacao, candidatosTransferencia, somarDias } from "@/lib/financeiro/ofx";
 import { conciliarComFormulario, desfazerConciliacao, ignorarMovimento, lancarDoExtrato } from "@/server/financeiro";
 import { CamposLancamento } from "./campos";
-import { textoPeriodo, type Periodo } from "@/lib/financeiro/periodo";
+import { somarMeses, textoPeriodo, type Periodo } from "@/lib/financeiro/periodo";
 import { FiltroPeriodo } from "./filtro";
 import { FiltroCaixa, filtrosAtivos } from "./painel";
 import { ImportarExtrato } from "./importar-extrato";
@@ -58,14 +60,17 @@ export async function AbaExtratos({
   situacao: SituacaoMovimento | "todas";
 }) {
   const { inicio, fim } = periodo;
-  const [movimentos, extratos, todosLancamentos, transferencias, faturasBrutas, faturasConciliadas] = await Promise.all([
+  const [movimentos, extratos, todosLancamentos, transferencias, faturasBrutas, faturasConciliadas, notasLancar] = await Promise.all([
     carregarMovimentosExtrato(empresa.id, inicio, fim, caixa, recursos.cartoes),
     carregarExtratos(empresa.id),
     carregarLancamentos(empresa.id, somarDias(inicio, -JANELA), somarDias(fim, JANELA), "movimento"),
     carregarTransferencias(empresa.id, somarDias(inicio, -JANELA), somarDias(fim, JANELA)),
     recursos.cartoes ? carregarFaturas(empresa.id, somarDias(inicio, -JANELA), somarDias(fim, JANELA)) : Promise.resolve([]),
     recursos.cartoes ? carregarFaturasConciliadas(empresa.id) : Promise.resolve(new Set<string>()),
+    recursos.estoque ? carregarNotasParaLancar(empresa.id, `${somarMeses(hoje().slice(0, 7), -6)}-01`) : Promise.resolve([]),
   ]);
+  // Pagamento de boleto lançado do extrato: pode ligar à nota fiscal (só saídas; a competência vem do recebimento).
+  const opcoesNota = notasLancar.length ? opcoesNotaFiscal(notasLancar) : null;
   // Compra no cartão não se concilia sozinha: o que aparece no banco é o pagamento da fatura inteira.
   const lancamentos = todosLancamentos.filter((l) => !l.fatura_id);
   const faturas = faturasBrutas.map((f) => ({ ...f, total: totalDaFatura(f.compras) }));
@@ -365,7 +370,7 @@ export async function AbaExtratos({
                               rotuloSalvar="Lançar e conciliar"
                               aviso="Lançamento criado e conciliado"
                             >
-                              <CamposLancamento caixas={[]} contas={opcoesConta} contrapartes={opcoesContraparte} fixo={fixo} />
+                              <CamposLancamento caixas={[]} contas={opcoesConta} contrapartes={opcoesContraparte} fixo={fixo} notas={fixo.direcao === "saida" ? opcoesNota : null} />
                             </PainelLateral>
                           )}
                           <PainelLateral

@@ -22,6 +22,7 @@ const MENSAGENS: Record<string, string> = {
   fin_estoque_notas_chave_unica: "Esta nota já foi lançada (mesma chave). Abra a que existe para mudar.",
   fin_estoque_notas_lancamentos_lancamento: "O lançamento escolhido não existe mais.",
   fin_contrapartes_nome_unico: "Já existe um fornecedor com esse nome.",
+  fin_notas_arquivos_caminho: "Caminho do arquivo inválido.",
 };
 
 function falhaEstoque(error: { message: string } | null) {
@@ -333,7 +334,8 @@ export async function salvarNota(empresaId: string, id: string | null, nota: Not
     numero: curto(nota.numero, 30),
     serie: curto(nota.serie, 10),
     emissao: nota.emissao || null,
-    entrada: nota.entrada,
+    entrada: nota.entrada || null,
+    pedido: curto(nota.pedido, 60),
     contraparte_id: nota.contraparte_id || null,
     emitente_documento: curto(nota.emitente_documento, 20),
     emitente_nome: curto(nota.emitente_nome, 200),
@@ -408,7 +410,8 @@ async function comprarNoCartao(
     p_rateios: [{ conta_id: f.conta_id, valor }],
     p_contraparte: gravada.contraparte_id,
     p_observacoes: null,
-    p_competencia: nota.entrada,
+    // Sem recebimento ainda, a emissão; ao marcar o recebimento, a competência das parcelas vai junto (0029).
+    p_competencia: nota.entrada || nota.emissao || null,
   });
   if (e2) return falhaEstoque(e2)!.erro;
   const { data: parcelas, error: e3 } = await supabase.from("fin_lancamentos").select("id").eq("compra_id", compra as string);
@@ -423,8 +426,56 @@ async function comprarNoCartao(
 
 export async function apagarNota(id: string) {
   const supabase = await criarCliente();
+  // Os arquivos guardados (0029) saem do armazenamento antes; os registros saem junto com a nota.
+  const { data: arquivos } = await supabase.from("fin_notas_arquivos").select("caminho").eq("nota_id", id);
+  const caminhos = ((arquivos ?? []) as { caminho: string }[]).map((a) => a.caminho);
+  if (caminhos.length) {
+    const { error: e } = await supabase.storage.from("notas-fiscais").remove(caminhos);
+    if (e) return { erro: "Não consegui apagar os arquivos da nota. Tente de novo." };
+  }
   const { error } = await supabase.rpc("fin_estoque_apagar_nota", { p_id: id });
   if (error) return falhaEstoque(error);
+  atualizarTelas();
+}
+
+// Recebimento da mercadoria (0029): a data vira a competência dos lançamentos ligados à nota.
+export async function receberNota(id: string, dados: FormData) {
+  const data = texto(dados, "data");
+  if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return { erro: "Informe a data em que a mercadoria chegou." };
+  const supabase = await criarCliente();
+  const { error } = await supabase.rpc("fin_notas_receber", { p_nota: id, p_data: data });
+  if (error) return falhaEstoque(error);
+  atualizarTelas();
+}
+
+// Arquivo da nota (0029): o navegador sobe direto para o armazenamento "notas-fiscais" (a Vercel não aceita arquivos
+// grandes) e aqui só se registra. A regra do banco confere a pasta (<empresa>/<nota>/) e quem pode.
+export async function registrarArquivoNota(empresaId: string, notaId: string, arquivo: { caminho: string; nome: string; tamanho: number }) {
+  if (!arquivo.caminho.startsWith(`${empresaId}/${notaId}/`) || arquivo.caminho.includes("..")) return { erro: "Caminho do arquivo inválido." };
+  const supabase = await criarCliente();
+  const { error } = await supabase.from("fin_notas_arquivos").insert({
+    empresa_id: empresaId,
+    nota_id: notaId,
+    caminho: arquivo.caminho,
+    nome_arquivo: arquivo.nome.slice(0, 200) || "arquivo",
+    tamanho: arquivo.tamanho,
+  });
+  if (error) {
+    await supabase.storage.from("notas-fiscais").remove([arquivo.caminho]);
+    return falhaEstoque(error);
+  }
+  atualizarTelas();
+}
+
+export async function apagarArquivoNota(id: string) {
+  const supabase = await criarCliente();
+  const { data, error } = await supabase.from("fin_notas_arquivos").select("caminho").eq("id", id).maybeSingle();
+  if (error) return falhaEstoque(error);
+  if (!data) return;
+  const { error: e1 } = await supabase.storage.from("notas-fiscais").remove([(data as { caminho: string }).caminho]);
+  if (e1) return { erro: "Não consegui apagar o arquivo. Tente de novo." };
+  const { error: e2 } = await supabase.from("fin_notas_arquivos").delete().eq("id", id);
+  if (e2) return falhaEstoque(e2);
   atualizarTelas();
 }
 

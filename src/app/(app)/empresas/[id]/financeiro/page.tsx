@@ -24,7 +24,7 @@ import { AbaPainel, lerFiltros } from "./painel";
 import { AbaPlanoContas } from "./plano-contas";
 import { AbaResultado } from "./resultado";
 
-type Aba = { aba: string; nome: string; icone: LucideIcon; recurso?: "fornecedores" | "extratos" | "cartoes" | "estoque" | "fichas" };
+type Aba = { aba: string; nome: string; icone: LucideIcon; recurso?: "fornecedores" | "extratos" | "cartoes" | "estoque" | "fichas" | "notas" };
 
 // Abas em grupos: no computador viram um menu lateral; no celular, uma faixa que rola para o lado.
 const GRUPOS: { nome: string; abas: Aba[] }[] = [
@@ -42,6 +42,8 @@ const GRUPOS: { nome: string; abas: Aba[] }[] = [
       { aba: "apagar", nome: "A pagar e receber", icone: CalendarClock },
       { aba: "lancamentos", nome: "Lançamentos", icone: ReceiptText },
       { aba: "transferencias", nome: "Transferências", icone: ArrowRightLeft },
+      // Notas fiscais de compra: para toda empresa (0029); antes dela, só com o estoque ligado (0026).
+      { aba: "notas", nome: "Notas fiscais", icone: FileInput, recurso: "notas" },
       { aba: "cartoes", nome: "Cartões", icone: CreditCard, recurso: "cartoes" },
       { aba: "extratos", nome: "Extratos", icone: FileText, recurso: "extratos" },
     ],
@@ -52,7 +54,6 @@ const GRUPOS: { nome: string; abas: Aba[] }[] = [
     abas: [
       { aba: "cmv", nome: "CMV do mês", icone: ChartPie, recurso: "fichas" },
       { aba: "fichas", nome: "Fichas técnicas", icone: CookingPot, recurso: "fichas" },
-      { aba: "notas", nome: "Notas de compra", icone: FileInput, recurso: "estoque" },
       { aba: "contagens", nome: "Contagens", icone: ClipboardList, recurso: "estoque" },
       { aba: "perdas", nome: "Perdas", icone: PackageX, recurso: "estoque" },
       { aba: "insumos", nome: "Insumos", icone: Boxes, recurso: "estoque" },
@@ -85,7 +86,7 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
   const dados = await carregarBaseFinanceira(id);
   const { empresa } = dados;
   // Abas das migrations 0009, 0010 e 0011 só aparecem depois de aplicadas; as de estoque, só com a opção ligada.
-  const disponivel = { ...dados.recursos, estoque: dados.estoqueAtivo, fichas: dados.estoqueAtivo && dados.recursos.fichas };
+  const disponivel = { ...dados.recursos, estoque: dados.estoqueAtivo, fichas: dados.estoqueAtivo && dados.recursos.fichas, notas: dados.recursos.estoque };
   const grupos = GRUPOS.map((g) => ({ ...g, abas: g.abas.filter((a) => !a.recurso || disponivel[a.recurso]) })).filter((g) => g.abas.length);
   const abas = grupos.flatMap((g) => g.abas);
   const aba = abas.some((a) => a.aba === valor("aba")) ? valor("aba")! : "painel";
@@ -184,7 +185,7 @@ export default async function PaginaFinanceiro({ params, searchParams }: PagePro
           {aba === "contagens" && <AbaContagens empresa={empresa} contagemId={valor("contagem") ?? null} />}
           {aba === "insumos" && <AbaInsumos empresa={empresa} />}
           {aba === "perdas" && <AbaPerdas empresa={empresa} mes={valor("mes")} />}
-          {aba === "notas" && <AbaNotas empresa={empresa} contas={dados.contas} caixas={dados.caixas} contrapartes={dados.contrapartes} cartoes={dados.recursos.cartoes ? dados.cartoes : []} />}
+          {aba === "notas" && <AbaNotas empresa={empresa} estoque={dados.estoqueAtivo} contas={dados.contas} caixas={dados.caixas} contrapartes={dados.contrapartes} cartoes={dados.recursos.cartoes ? dados.cartoes : []} />}
           {aba === "fichas" && <AbaFichas empresa={empresa} />}
           {aba === "cmv" && <AbaCmv empresa={empresa} contas={dados.contas} mes={valor("mes")} />}
           {aba === "plano" && <AbaPlanoContas {...dados} />}

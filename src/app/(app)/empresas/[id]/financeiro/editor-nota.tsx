@@ -1,8 +1,9 @@
 "use client";
 
-import { FileUp, PenLine, Plus, Trash2 } from "lucide-react";
+import { FileUp, Paperclip, PenLine, Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useRef, useState, useTransition, type ReactNode } from "react";
+import { guardarArquivoNota } from "@/components/arquivo-nota";
 import { avisar } from "@/components/avisos";
 import { EntradaMoeda } from "@/components/entrada-moeda";
 import { Botao, Campo, Entrada, Selecao, classeBotao, classeInput, cx } from "@/components/ui";
@@ -18,6 +19,7 @@ import {
   type NotaEnviada,
   type NotaLida,
 } from "@/lib/financeiro/notas";
+import { ACEITA_NOTA } from "@/lib/financeiro/arquivos-nota";
 import { carregarPdfJs, paginasDoPdf } from "@/lib/financeiro/ler-pdf";
 import { lerNotaPdf } from "@/lib/financeiro/notas-pdf";
 import { somarMeses } from "@/lib/financeiro/periodo";
@@ -43,7 +45,7 @@ export type SaidaNota = {
   situacao: string;
   ligada: boolean; // já ligada a outra nota
 };
-export type NotaProdutoRef = { id: string; numero: string | null; emitente_nome: string; emitente_documento: string | null; entrada: string };
+export type NotaProdutoRef = { id: string; numero: string | null; emitente_nome: string; emitente_documento: string | null; entrada: string | null };
 // Nota já gravada, para editar.
 export type NotaGravada = Omit<NotaEnviada, "itens" | "financeiro"> & {
   id: string;
@@ -53,6 +55,9 @@ export type NotaGravada = Omit<NotaEnviada, "itens" | "financeiro"> & {
 
 type Contexto = {
   empresaId: string;
+  estoque: boolean; // controle de estoque ligado: itens viram insumos e custo médio
+  versao0029: boolean; // a 0029 está no banco: recebimento opcional, pedido e arquivos
+  hoje: string;
   insumos: InsumoNota[];
   depara: DeParaNotaCliente[];
   contrapartes: ContraparteNota[];
@@ -89,7 +94,9 @@ type Form = {
   numero: string;
   serie: string | null;
   emissao: string;
-  entrada: string;
+  recebida: boolean; // falso = aguardando recebimento (0029)
+  entrada: string; // data do recebimento
+  pedido: string;
   emitente_documento: string;
   emitente_nome: string;
   contraparte_id: string;
@@ -100,6 +107,7 @@ type Form = {
   notaReferida: string | null;
   origem: "xml" | "pdf" | "manual"; // do PDF: itens lidos linha a linha, então ficam editáveis como na nota à mão
   arquivo: string | null;
+  arquivos: File[]; // guardados na nota depois de gravar (0029)
   informacoes: string | null;
   observacoes: string;
   avisos: string[];
@@ -142,7 +150,7 @@ function candidatos(f: Form, ctx: Contexto) {
   return ctx.saidas
     .map((s) => ({ s, p: pontos(s) }))
     .filter((x) => x.p > 0 || f.ligar.includes(x.s.id))
-    .sort((a, b) => b.p - a.p || Math.abs(Date.parse(a.s.competencia) - Date.parse(f.entrada)) - Math.abs(Date.parse(b.s.competencia) - Date.parse(f.entrada)))
+    .sort((a, b) => b.p - a.p || Math.abs(Date.parse(a.s.competencia) - Date.parse(f.entrada || f.emissao)) - Math.abs(Date.parse(b.s.competencia) - Date.parse(f.entrada || f.emissao)))
     .slice(0, 12)
     .map((x) => x.s);
 }
@@ -158,7 +166,10 @@ function acharContraparte(ctx: Contexto, documento: string | null, nome: string)
 }
 
 // Nota lida do XML → formulário, com o de-para e os lançamentos que parecem pagá-la.
-function formDaNota(n: NotaLida, arquivo: string, ctx: Contexto, origem: "xml" | "pdf" = "xml"): Form {
+// O nº do pedido costuma vir no texto da nota ("PEDIDO 143713").
+const pedidoDoTexto = (t: string | null) => /PEDIDO\W{0,3}(?:N[º°O.]*\s*)?(\d{3,})/i.exec(t ?? "")?.[1] ?? "";
+
+function formDaNota(n: NotaLida, arquivo: File, ctx: Contexto, origem: "xml" | "pdf" = "xml"): Form {
   const raiz = raizCnpj(n.emitente.documento);
   const porId = new Map(ctx.insumos.map((i) => [i.id, i]));
   const porNome = new Map(ctx.insumos.map((i) => [chaveNome(i.nome), i]));
@@ -171,7 +182,10 @@ function formDaNota(n: NotaLida, arquivo: string, ctx: Contexto, origem: "xml" |
     numero: n.numero ?? "",
     serie: n.serie,
     emissao: n.emissao ?? "",
+    // Com a 0029, a nota importada fica aguardando o recebimento (a data de saída da nota é só uma sugestão).
+    recebida: !ctx.versao0029,
     entrada,
+    pedido: pedidoDoTexto(n.informacoes),
     emitente_documento: n.emitente.documento ?? "",
     emitente_nome: n.emitente.nome,
     contraparte_id: contraparte?.id ?? "",
@@ -181,13 +195,14 @@ function formDaNota(n: NotaLida, arquivo: string, ctx: Contexto, origem: "xml" |
     nota_produto_id: "",
     notaReferida: n.notaReferida,
     origem,
-    arquivo,
+    arquivo: arquivo.name,
+    arquivos: ctx.versao0029 ? [arquivo] : [],
     informacoes: n.informacoes,
     observacoes: "",
     avisos: n.avisos,
     itens: n.itens.map((i) => {
-      const dp = ctx.depara.find((d) => d.fornecedor === raiz && d.chave === chaveItemNota(i));
-      const insumo = dp?.item_id ? porId.get(dp.item_id) : porNome.get(chaveNome(i.descricao));
+      const dp = ctx.estoque ? ctx.depara.find((d) => d.fornecedor === raiz && d.chave === chaveItemNota(i)) : undefined;
+      const insumo = !ctx.estoque ? undefined : dp?.item_id ? porId.get(dp.item_id) : porNome.get(chaveNome(i.descricao));
       return {
         k: k(),
         codigo: i.codigo,
@@ -197,7 +212,7 @@ function formDaNota(n: NotaLida, arquivo: string, ctx: Contexto, origem: "xml" |
         valor: moedaParaCampo(i.valor / 100),
         insumo: insumo?.nome ?? "",
         unidadeNova: (i.unidade ?? "un").toLowerCase(),
-        ignorar: !!dp?.ignorar,
+        ignorar: !ctx.estoque || !!dp?.ignorar,
         fator: paraCampoBR(dp && !dp.ignorar ? dp.fator : 1),
       };
     }),
@@ -218,7 +233,10 @@ function formDaNota(n: NotaLida, arquivo: string, ctx: Contexto, origem: "xml" |
     const ref = ctx.notasProduto.find((p) => p.numero && String(Number(p.numero)) === n.notaReferida && (!raiz || raizCnpj(p.emitente_documento) === raiz));
     if (ref) {
       f.nota_produto_id = ref.id;
-      if (!f.entrada) f.entrada = ref.entrada;
+      if (ref.entrada) {
+        f.entrada = ref.entrada;
+        f.recebida = true;
+      }
     }
   }
   // Já existe um lançamento que paga a nota (ex.: as compras de outubro lançadas antes): ligar em vez de criar outro.
@@ -239,7 +257,9 @@ function formVazio(ctx: Contexto): Form {
     numero: "",
     serie: null,
     emissao: "",
+    recebida: !ctx.versao0029,
     entrada: "",
+    pedido: "",
     emitente_documento: "",
     emitente_nome: "",
     contraparte_id: "",
@@ -250,10 +270,11 @@ function formVazio(ctx: Contexto): Form {
     notaReferida: null,
     origem: "manual",
     arquivo: null,
+    arquivos: [],
     informacoes: null,
     observacoes: "",
     avisos: [],
-    itens: [itemVazio()],
+    itens: ctx.estoque ? [itemVazio()] : [],
     modo: "criar",
     conta_id: ctx.contaPadrao,
     caixa_id: ctx.caixas[0]?.valor ?? "",
@@ -278,7 +299,9 @@ function formDaGravada(n: NotaGravada, ctx: Contexto): Form {
     numero: n.numero ?? "",
     serie: n.serie,
     emissao: n.emissao ?? "",
-    entrada: n.entrada,
+    recebida: !!n.entrada,
+    entrada: n.entrada ?? "",
+    pedido: n.pedido ?? "",
     emitente_documento: n.emitente_documento ?? "",
     emitente_nome: n.emitente_nome,
     contraparte_id: n.contraparte_id ?? "",
@@ -315,14 +338,16 @@ function montar(f: Form, ctx: Contexto): NotaEnviada | string {
   const frete = centavosDe(f.frete);
   if (total === null) return "Valor total inválido.";
   if (frete === null) return "Frete inválido.";
+  if (f.recebida && !f.entrada) return "Informe a data em que a mercadoria chegou (ou marque que ainda aguarda).";
   const itens: NotaEnviada["itens"] = [];
   if (f.tipo === "produto") {
     for (const i of f.itens) {
       if (!i.descricao.trim() && !i.quantidade.trim() && !i.valor.trim()) continue;
       const valor = centavosDe(i.valor);
       if (valor === null) return `Valor inválido em ${i.descricao || "um item"}.`;
-      const nome = i.insumo.trim();
-      if (!i.ignorar && !nome) return `Escolha o insumo de "${i.descricao}" ou marque que não é insumo.`;
+      const nome = ctx.estoque ? i.insumo.trim() : "";
+      const ignorar = i.ignorar || !ctx.estoque;
+      if (!ignorar && !nome) return `Escolha o insumo de "${i.descricao}" ou marque que não é insumo.`;
       const existente = nome ? porNome.get(chaveNome(nome)) : undefined;
       itens.push({
         codigo: i.codigo,
@@ -330,9 +355,9 @@ function montar(f: Form, ctx: Contexto): NotaEnviada | string {
         unidade: i.unidade.trim() || null,
         quantidade: numeroDe(i.quantidade),
         valor,
-        item_id: i.ignorar ? null : (existente?.id ?? null),
-        fator: i.ignorar ? 1 : numeroDe(i.fator),
-        criar_insumo: !i.ignorar && !existente ? { nome, unidade: i.unidadeNova.trim() || "un" } : null,
+        item_id: ignorar ? null : (existente?.id ?? null),
+        fator: ignorar ? 1 : numeroDe(i.fator),
+        criar_insumo: !ignorar && !existente ? { nome, unidade: i.unidadeNova.trim() || "un" } : null,
       });
     }
   }
@@ -350,7 +375,7 @@ function montar(f: Form, ctx: Contexto): NotaEnviada | string {
       modo: "cartao",
       cartao_id: f.cartao_id,
       conta_id: f.conta_id,
-      data_compra: f.data_compra || f.emissao || f.entrada,
+      data_compra: f.data_compra || f.emissao || f.entrada || ctx.hoje,
       parcelas: Number(f.parcelas),
       primeira_fatura: f.primeira_fatura || null,
     };
@@ -362,7 +387,8 @@ function montar(f: Form, ctx: Contexto): NotaEnviada | string {
     numero: f.numero.trim() || null,
     serie: f.serie,
     emissao: f.emissao || null,
-    entrada: f.entrada,
+    entrada: f.recebida ? f.entrada : null,
+    pedido: f.pedido.trim() || null,
     contraparte_id: f.contraparte_id || null,
     emitente_documento: f.emitente_documento.replace(/\D/g, "") || null,
     emitente_nome: f.emitente_nome.trim() || ctx.contrapartes.find((c) => c.id === f.contraparte_id)?.nome || "",
@@ -419,7 +445,7 @@ export function EditorNotas({ modo }: { modo: Modo }) {
       try {
         const lida = pdf ? lerNotaPdf(await paginasDoPdf(await carregarPdfJs(), await a.arrayBuffer())) : lerNotaFiscal(await a.text());
         if ("erro" in lida) erros.push(`${a.name}: ${lida.erro}`);
-        else notas.push(formDaNota(lida, a.name, contexto, pdf ? "pdf" : "xml"));
+        else notas.push(formDaNota(lida, a, contexto, pdf ? "pdf" : "xml"));
       } catch {
         erros.push(`${a.name}: não consegui abrir o ${pdf ? "PDF (arquivo com senha ou danificado?)" : "arquivo"}.`);
       }
@@ -442,13 +468,18 @@ export function EditorNotas({ modo }: { modo: Modo }) {
       const r = await salvarNota(ctx.empresaId, f.id, nota);
       if ("erro" in r) return setErro(r.erro);
       avisar(f.id ? "Nota salva" : `Nota ${nota.numero ?? ""} lançada`);
+      // Os arquivos vão depois de a nota existir (a pasta é a da nota). Falhar aqui não desfaz a nota: dá para anexar na lista.
+      for (const a of f.arquivos) {
+        const falha = await guardarArquivoNota(ctx.empresaId, r.id, a);
+        if (falha) avisar(`${a.name}: ${falha} A nota foi gravada; anexe o arquivo pela lista.`, "erro");
+      }
       if (nota.tipo === "produto") {
         setGravadas((g) => [{ id: r.id, numero: nota.numero, emitente_nome: nota.emitente_nome, emitente_documento: nota.emitente_documento, entrada: nota.entrada }, ...g]);
         // A NFS-e que cita esta nota, mais adiante na fila, já se liga a ela.
         setFila((fs) =>
           fs.slice(1).map((x) =>
             x.tipo === "servico" && !x.nota_produto_id && x.notaReferida && nota.numero && String(Number(nota.numero)) === x.notaReferida
-              ? { ...x, nota_produto_id: r.id, entrada: x.entrada || nota.entrada }
+              ? { ...x, nota_produto_id: r.id, ...(nota.entrada && !x.recebida ? { entrada: nota.entrada, recebida: true } : {}) }
               : x,
           ),
         );
@@ -542,7 +573,7 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
   const somaVenc = f.vencimentos.reduce((s, v) => s + (centavosDe(v.valor) ?? 0), 0);
   const cands = candidatos(f, ctx);
   const servicoLigado = f.tipo === "servico" && f.nota_produto_id ? ctx.notasProduto.find((p) => p.id === f.nota_produto_id) : null;
-  const opcoesProduto = ctx.notasProduto.slice(0, 60).map((p) => ({ valor: p.id, rotulo: `NF ${p.numero ?? "s/n"} · ${p.emitente_nome} · ${dataBR(p.entrada)}` }));
+  const opcoesProduto = ctx.notasProduto.slice(0, 60).map((p) => ({ valor: p.id, rotulo: `NF ${p.numero ?? "s/n"} · ${p.emitente_nome} · ${p.entrada ? dataBR(p.entrada) : "aguardando"}` }));
 
   return (
     <div className="space-y-5">
@@ -574,10 +605,13 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
           <Campo rotulo="Emissão">
             <Entrada type="date" value={f.emissao} onChange={(e) => mudar({ emissao: e.target.value })} />
           </Campo>
-          <Campo rotulo="Entrada no estoque" dica="É a competência da compra.">
-            <Entrada type="date" value={f.entrada} onChange={(e) => mudar({ entrada: e.target.value })} required />
-          </Campo>
+          {ctx.versao0029 && (
+            <Campo rotulo="Nº do pedido" dica="Para achar a nota pelo pedido.">
+              <Entrada value={f.pedido} onChange={(e) => mudar({ pedido: e.target.value })} placeholder="Opcional" />
+            </Campo>
+          )}
         </div>
+        <Recebimento f={f} ctx={ctx} mudar={mudar} />
         <div className="grid gap-3 sm:grid-cols-2">
           <Campo rotulo="Fornecedor" dica={f.emitente_documento ? `CNPJ ${f.emitente_documento}` : undefined}>
             <Selecao
@@ -630,13 +664,14 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
         )}
       </section>
 
-      {/* Itens */}
-      {f.tipo === "produto" && (
+      {/* Itens: sem o estoque ligado, ficam só como registro do que veio */}
+      {f.tipo === "produto" && !ctx.estoque && <ItensRegistro f={f} mudar={mudar} mudarItem={mudarItem} total={total} frete={frete} />}
+      {f.tipo === "produto" && ctx.estoque && (
         <section className="space-y-2">
           <h3 className="font-semibold text-slate-900">Itens</h3>
           <p className="text-xs text-slate-500">
             Ligue cada item ao insumo do estoque e diga quanto vem em 1 unidade da nota (ex.: 1 CX = 12 L). Digite um nome novo para criar o insumo. O
-            Axis lembra a escolha para as próximas notas deste fornecedor.
+            Axis lembra a escolha para as próximas notas deste fornecedor.{ctx.versao0029 && " Compra que não é de estoque pode ficar sem itens."}
           </p>
           <datalist id={lista}>
             {ctx.insumos.map((i) => (
@@ -728,10 +763,12 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
               <Plus className="size-3.5" /> Adicionar item
             </button>
           )}
-          <p className={cx("text-xs", Math.abs(diferenca) > 1 ? "text-amber-700" : "text-slate-500")}>
-            Itens {real(somaItens)} + frete {real(frete)} = {real(somaItens + frete)}
-            {Math.abs(diferenca) > 1 ? ` · diferença de ${real(diferenca)} para o total da nota` : " · confere com o total"}
-          </p>
+          {somaItens > 0 && (
+            <p className={cx("text-xs", Math.abs(diferenca) > 1 ? "text-amber-700" : "text-slate-500")}>
+              Itens {real(somaItens)} + frete {real(frete)} = {real(somaItens + frete)}
+              {Math.abs(diferenca) > 1 ? ` · diferença de ${real(diferenca)} para o total da nota` : " · confere com o total"}
+            </p>
+          )}
         </section>
       )}
 
@@ -788,7 +825,10 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
                   Soma {real(somaVenc)} {somaVenc !== total ? `· faltam ${real(total - somaVenc)}` : "· confere"}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">Cada vencimento vira uma conta a pagar prevista, com competência na data de entrada.</p>
+              <p className="text-xs text-slate-500">
+                Cada vencimento vira uma conta a pagar prevista, com competência no recebimento da mercadoria
+                {ctx.versao0029 ? " (enquanto aguarda, na emissão; ao marcar o recebimento, a competência acompanha)." : "."}
+              </p>
             </div>
           </div>
         )}
@@ -820,13 +860,151 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
             )}
           </div>
         )}
-        {f.modo === "nenhum" && <p className="text-xs text-slate-500">A nota entra no estoque e no custo médio, mas não gera nem liga nenhum pagamento.</p>}
+        {f.modo === "ligar" && ctx.versao0029 && (
+          <p className="text-xs text-slate-500">Com a mercadoria recebida, a competência dos lançamentos marcados passa a ser a data do recebimento.</p>
+        )}
+        {f.modo === "nenhum" && (
+          <p className="text-xs text-slate-500">
+            {ctx.estoque ? "A nota entra no estoque e no custo médio, mas não gera nem liga nenhum pagamento." : "A nota fica guardada, sem gerar nem ligar nenhum pagamento."}{" "}
+            Dá para ligar depois, no próprio lançamento do boleto (campo Nota fiscal).
+          </p>
+        )}
       </section>
+
+      {ctx.versao0029 && <ArquivosNovos f={f} mudar={mudar} />}
 
       <Campo rotulo="Observações">
         <Entrada value={f.observacoes} onChange={(e) => mudar({ observacoes: e.target.value })} />
       </Campo>
     </div>
+  );
+}
+
+// Recebimento da mercadoria (0029): aguardando, ou a data em que chegou. A data é a competência da compra.
+function Recebimento({ f, ctx, mudar }: { f: Form; ctx: Contexto; mudar: (m: Partial<Form>) => void }) {
+  const nome = `recebida-${f.chave ?? f.id ?? "nova"}`;
+  if (!ctx.versao0029) {
+    return (
+      <Campo rotulo="Entrada no estoque" dica="É a competência da compra.">
+        <Entrada type="date" value={f.entrada} onChange={(e) => mudar({ entrada: e.target.value })} required className="sm:w-48" />
+      </Campo>
+    );
+  }
+  return (
+    <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+      <legend className="px-1 text-sm font-medium text-slate-700">Recebimento da mercadoria</legend>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <label className="flex items-center gap-1.5">
+          <input type="radio" name={nome} checked={!f.recebida} onChange={() => mudar({ recebida: false })} />
+          Ainda não chegou
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input type="radio" name={nome} checked={f.recebida} onChange={() => mudar({ recebida: true, entrada: f.entrada || ctx.hoje })} />
+          Chegou em
+        </label>
+        {f.recebida && (
+          <span className="w-44">
+            <Entrada type="date" value={f.entrada} onChange={(e) => mudar({ entrada: e.target.value })} aria-label="Data do recebimento" required />
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-slate-500">
+        {f.recebida
+          ? "Esta data é a competência da compra: os boletos e parcelas ligados à nota entram no Resultado nela."
+          : "Quando a mercadoria chegar, use Recebi na lista de notas: a competência dos boletos ligados vai para a data do recebimento."}
+      </p>
+    </fieldset>
+  );
+}
+
+// Sem o controle de estoque: os itens são só o registro do que veio (opcionais na nota à mão).
+function ItensRegistro({
+  f,
+  mudar,
+  mudarItem,
+  total,
+  frete,
+}: {
+  f: Form;
+  mudar: (m: Partial<Form>) => void;
+  mudarItem: (k: number, m: Partial<ItemForm>) => void;
+  total: number;
+  frete: number;
+}) {
+  const soma = f.itens.reduce((s, i) => s + (centavosDe(i.valor) ?? 0), 0);
+  const diferenca = total - soma - frete;
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold text-slate-900">Itens {f.origem !== "xml" && <span className="text-xs font-normal text-slate-500">(opcional)</span>}</h3>
+      {f.itens.length > 0 && (
+        <div className="space-y-2">
+          {f.itens.map((i) => (
+            <div key={i.k} className="grid grid-cols-[1fr_4.5rem_4rem_7rem_2rem] items-center gap-2">
+              {f.origem !== "xml" ? (
+                <input value={i.descricao} onChange={(e) => mudarItem(i.k, { descricao: e.target.value })} placeholder="Descrição" aria-label="Descrição" className={classeInput} />
+              ) : (
+                <p className="text-slate-800">{i.descricao}</p>
+              )}
+              <input value={i.quantidade} onChange={(e) => mudarItem(i.k, { quantidade: e.target.value })} inputMode="decimal" placeholder="Quant." aria-label="Quantidade" className={cx(classeInput, "text-right tabular-nums")} />
+              <input value={i.unidade} onChange={(e) => mudarItem(i.k, { unidade: e.target.value })} placeholder="Unid." aria-label="Unidade" className={classeInput} />
+              <EntradaMoeda value={i.valor} onChange={(valor) => mudarItem(i.k, { valor })} aria-label="Valor do item" />
+              {f.origem !== "xml" ? (
+                <button type="button" onClick={() => mudar({ itens: f.itens.filter((x) => x.k !== i.k) })} aria-label="Apagar item" className="flex items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-red-600">
+                  <Trash2 className="size-4" />
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {f.origem !== "xml" && (
+        <button type="button" onClick={() => mudar({ itens: [...f.itens, { ...itemVazio(), ignorar: true }] })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-marca-700 hover:bg-marca-50">
+          <Plus className="size-3.5" /> Adicionar item
+        </button>
+      )}
+      {soma > 0 && Math.abs(diferenca) > 1 && <p className="text-xs text-amber-700">Os itens somam {real(soma + frete)} com o frete; a nota, {real(total)}.</p>}
+    </section>
+  );
+}
+
+// Arquivos que vão junto com a nota: o que foi importado e o que for anexado aqui (PDF da DANFE, XML, foto).
+function ArquivosNovos({ f, mudar }: { f: Form; mudar: (m: Partial<Form>) => void }) {
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold text-slate-900">Arquivos</h3>
+      {f.arquivos.length > 0 && (
+        <ul className="space-y-1">
+          {f.arquivos.map((a, i) => (
+            <li key={`${a.name}-${i}`} className="flex items-center justify-between gap-2 rounded-md bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+              <span className="truncate">{a.name}</span>
+              <button type="button" onClick={() => mudar({ arquivos: f.arquivos.filter((_, j) => j !== i) })} aria-label={`Tirar ${a.name}`} className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-red-600">
+                <Trash2 className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <label className={cx(classeBotao("secundario", true), "cursor-pointer")}>
+        <Paperclip />
+        Anexar PDF, XML ou foto
+        <input
+          type="file"
+          multiple
+          accept={ACEITA_NOTA}
+          className="sr-only"
+          onChange={(e) => {
+            const novos = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (novos.length) mudar({ arquivos: [...f.arquivos, ...novos] });
+          }}
+        />
+      </label>
+      <p className="text-xs text-slate-500">
+        {f.id ? "Os arquivos que a nota já tem aparecem na lista de notas." : "Ficam guardados na nota, para abrir depois sem procurar no Drive."} Até 10 MB cada.
+      </p>
+    </section>
   );
 }
 
@@ -838,7 +1016,7 @@ const mesCurto = (m: string) => `${MESES_CURTOS[Number(m.slice(5, 7)) - 1]}/${m.
 
 function PagamentoCartao({ f, ctx, mudar, total }: { f: Form; ctx: Contexto; mudar: (m: Partial<Form>) => void; total: number }) {
   const cartao = ctx.cartoes.find((c) => c.valor === f.cartao_id);
-  const dataCompra = f.data_compra || f.emissao || f.entrada;
+  const dataCompra = f.data_compra || f.emissao || f.entrada || ctx.hoje;
   const automatica = cartao && /^\d{4}-\d{2}-\d{2}$/.test(dataCompra) ? referenciaDaCompra(cartao, dataCompra) : null;
   const meses = automatica ? Array.from({ length: 7 }, (_, i) => somarMeses(automatica, i - 2)).filter((m) => m !== automatica) : [];
   const n = Math.max(1, Math.min(48, Number(f.parcelas) || 1));
@@ -875,7 +1053,7 @@ function PagamentoCartao({ f, ctx, mudar, total }: { f: Form; ctx: Contexto; mud
           {n === 1
             ? `Entra na fatura que vence em ${mesCurto(inicio)}`
             : `${n} parcelas de ${real(parcela)}${total % n ? ` (a primeira, ${real(parcela + (total % n))})` : ""}, nas faturas de ${mesCurto(inicio)} a ${mesCurto(somarMeses(inicio, n - 1))}`}
-          . Fica prevista até a fatura ser paga, e entra no Resultado no mês da entrada da nota ({dataBR(f.entrada) || "—"}).
+          . Fica prevista até a fatura ser paga, e entra no Resultado {f.recebida && f.entrada ? `no recebimento da mercadoria (${dataBR(f.entrada)})` : "na emissão, até a mercadoria chegar; ao marcar o recebimento, vai para a data dele"}.
         </p>
       )}
     </div>

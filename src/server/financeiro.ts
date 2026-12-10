@@ -187,6 +187,27 @@ function camposNovos(dados: FormData) {
   return { p_contraparte: texto(dados, "contraparte_id"), p_observacoes: texto(dados, "observacoes") };
 }
 
+// Liga (ou troca) a nota fiscal que o pagamento quita (campo "Nota fiscal" do formulário; 0026/0029). Com a mercadoria
+// recebida, o banco acerta a competência do lançamento para a data do recebimento. Devolve o motivo quando não deu.
+async function ligarNotaDoFormulario(supabase: Awaited<ReturnType<typeof criarCliente>>, lancamentoId: string, dados: FormData) {
+  if (!dados.has("nota_campo")) return null;
+  const nota = texto(dados, "nota_id");
+  const original = texto(dados, "nota_original");
+  if (nota === original) return null;
+  if (original) {
+    const { error } = await supabase.from("fin_estoque_notas_lancamentos").delete().eq("lancamento_id", lancamentoId).eq("nota_id", original);
+    if (error) return falhaFinanceira(error)?.erro ?? error.message;
+  }
+  if (!nota) return null;
+  const { data: l } = await supabase.from("fin_lancamentos").select("empresa_id").eq("id", lancamentoId).maybeSingle();
+  if (!l) return "Lançamento não encontrado.";
+  const { error } = await supabase
+    .from("fin_estoque_notas_lancamentos")
+    .upsert({ empresa_id: l.empresa_id, nota_id: nota, lancamento_id: lancamentoId }, { onConflict: "nota_id,lancamento_id", ignoreDuplicates: true });
+  if (error) return falhaFinanceira(error)?.erro ?? error.message;
+  return null;
+}
+
 export async function lancar(empresaId: string, dados: FormData) {
   const lido = lerLancamento(dados);
   if ("erro" in lido) return { erro: lido.erro };
@@ -200,13 +221,21 @@ export async function lancar(empresaId: string, dados: FormData) {
     }
     serie = datasDaSerie(p.p_vencimento!, p.p_competencia, vezes).map((d) => ({ vencimento: d.vencimento, competencia: d.competencia ?? d.vencimento }));
   }
+  if (serie.length > 1 && texto(dados, "nota_id")) return { erro: "Um boleto de nota fiscal não se repete todo mês. Tire a nota ou o Repetir." };
   const supabase = await criarCliente();
   for (const [i, d] of serie.entries()) {
-    const { error } = await supabase.rpc("fin_lancar", { p_empresa: empresaId, ...p, p_vencimento: d.vencimento, p_competencia: d.competencia });
+    const { data: id, error } = await supabase.rpc("fin_lancar", { p_empresa: empresaId, ...p, p_vencimento: d.vencimento, p_competencia: d.competencia });
     if (error) {
       if (i > 0) atualizarTelas();
       const falha = falhaFinanceira(error);
       return i > 0 ? { erro: `${i} de ${serie.length} meses foram lançados; o de ${(d.vencimento ?? "").split("-").reverse().join("/")} falhou: ${falha?.erro}` } : falha;
+    }
+    if (i === 0) {
+      const falha = await ligarNotaDoFormulario(supabase, id as string, dados);
+      if (falha) {
+        atualizarTelas();
+        return { erro: `O lançamento foi gravado, mas a nota não foi ligada: ${falha} Abra o lançamento para tentar de novo.` };
+      }
     }
   }
   atualizarTelas();
@@ -219,7 +248,9 @@ export async function editarLancamento(id: string, dados: FormData) {
   const supabase = await criarCliente();
   const { error } = await supabase.rpc("fin_editar_lancamento", { p_id: id, ...lido.parametros });
   if (error) return falhaFinanceira(error);
+  const falha = await ligarNotaDoFormulario(supabase, id, dados);
   atualizarTelas();
+  if (falha) return { erro: `As alterações foram salvas, mas a nota não foi ligada: ${falha}` };
 }
 
 export async function liquidarLancamento(id: string, dados: FormData) {
@@ -471,7 +502,7 @@ export async function lancarDoExtrato(movimentoId: string, dados: FormData) {
   const rateio = lerRateio(dados, total);
   if ("erro" in rateio) return { erro: rateio.erro };
   const supabase = await criarCliente();
-  const { error } = await supabase.rpc("fin_lancar_do_extrato", {
+  const { data: lancamentoId, error } = await supabase.rpc("fin_lancar_do_extrato", {
     p_movimento: movimentoId,
     p_competencia: data(dados, "data_competencia"),
     p_descricao: texto(dados, "descricao"),
@@ -482,7 +513,9 @@ export async function lancarDoExtrato(movimentoId: string, dados: FormData) {
     p_observacoes: texto(dados, "observacoes"),
   });
   if (error) return falhaFinanceira(error);
+  const falha = await ligarNotaDoFormulario(supabase, lancamentoId as string, dados);
   atualizarTelas();
+  if (falha) return { erro: `O lançamento foi criado e conciliado, mas a nota não foi ligada: ${falha} Abra o lançamento para tentar de novo.` };
 }
 
 export async function ignorarMovimento(movimentoId: string, dados: FormData) {
