@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidatePath } from "next/cache";
 import { carregarDiagnostico, resumoColeta } from "@/lib/consultas";
 import { hoje } from "@/lib/datas";
 import { corDoIndicador, NOME_COR } from "@/lib/dominio";
@@ -16,11 +17,13 @@ import { compararCodigo, NOME_ATIVIDADE, nomeSecaoDre } from "@/lib/financeiro/d
 import { diaAnterior, montarFluxo } from "@/lib/financeiro/fluxo";
 import { montarDre, parcelas, resumir } from "@/lib/financeiro/painel";
 import { diasEntre, montarPeriodo } from "@/lib/financeiro/periodo";
+import { acharCaixa, acharConta, acharFornecedor, conferirData, lancamentoRepetido, lerValor } from "@/lib/mcp/lancar";
 import { ErroDeUso, type Ferramenta } from "@/lib/mcp/protocolo";
 import { criarCliente } from "@/lib/supabase/server";
 
-// Ferramentas do conector do Claude. Todas só leem, pelas mesmas consultas das telas e com a sessão de quem fez o
-// login: as regras de acesso do banco decidem o que volta. Ver também somente-leitura.ts.
+// Ferramentas do conector do Claude, pelas mesmas consultas das telas e com a sessão de quem fez o login: as regras de
+// acesso do banco decidem o que volta. Todas só leem, menos criar_lancamento_previsto, que inclui um lançamento previsto
+// pela mesma função da tela (fin_lancar). Ver também somente-leitura.ts.
 
 const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 const DATA = "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$";
@@ -386,6 +389,115 @@ export const FERRAMENTAS: Ferramenta[] = [
             conta_caixa: caixas.get(i.caixa) ?? null,
           })),
         })),
+      };
+    },
+  },
+  {
+    name: "criar_lancamento_previsto",
+    title: "Criar lançamento previsto",
+    gravacao: true,
+    description:
+      "Inclui um lançamento previsto (conta a pagar ou a receber), como o boleto de uma nota fiscal. Uma chamada por parcela. " +
+      "Recusa o mesmo documento com mesmo vencimento e valor já lançado. Não altera nem apaga nada. " +
+      "Conta pelo código ou nome (veja plano_de_contas); conta de caixa e fornecedor pelo nome (fornecedor também pelo CNPJ). " +
+      "Com nota_chave, liga o lançamento à nota fiscal já cadastrada no AXIS (a competência passa a seguir o recebimento dela).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        empresa_id: empresaId,
+        descricao: { type: "string", description: "Descrição, ex.: NF 36576 · Go Coffee (1/2)." },
+        valor: { type: "number", description: "Valor da parcela em reais, até duas casas." },
+        vencimento: { type: "string", description: "Vencimento, AAAA-MM-DD.", pattern: DATA },
+        competencia: { type: "string", description: "Competência, AAAA-MM-DD. Padrão: o vencimento. Para nota fiscal, use a emissão.", pattern: DATA },
+        conta: { type: "string", description: "Conta analítica do plano: código (ex.: 4.1.01) ou nome." },
+        conta_caixa: { type: "string", description: "Nome da conta de caixa que vai pagar ou receber." },
+        documento: { type: "string", description: "Documento de origem, ex.: NF 36576 ou NFS 1464. Serve para não lançar duas vezes." },
+        fornecedor: { type: "string", description: "Fornecedor ou cliente já cadastrado: nome ou CPF/CNPJ. Opcional." },
+        direcao: { type: "string", description: "saida (padrão, conta a pagar) ou entrada.", enum: ["saida", "entrada"] },
+        observacoes: { type: "string", description: "Observações. Opcional." },
+        nota_chave: { type: "string", description: "Chave de acesso da NF-e (44 dígitos) já cadastrada em Notas fiscais. Opcional.", pattern: "^\\d{44}$" },
+      },
+      required: ["empresa_id", "descricao", "valor", "vencimento", "conta", "conta_caixa", "documento"],
+      additionalProperties: false,
+    },
+    async executar(args) {
+      const b = await base(args.empresa_id as string);
+      const centavos = lerValor(args.valor as number);
+      const vencimento = conferirData(args.vencimento as string, "vencimento");
+      const competencia = args.competencia ? conferirData(args.competencia as string, "competencia") : vencimento;
+      const descricao = String(args.descricao).trim();
+      const documento = String(args.documento).trim();
+      if (!descricao) throw new ErroDeUso("Informe descricao.");
+      if (!documento) throw new ErroDeUso("Informe documento.");
+      const conta = acharConta(b.contas, args.conta as string);
+      const caixa = acharCaixa(b.caixas, args.conta_caixa as string);
+      const fornecedor = args.fornecedor ? acharFornecedor(b.contrapartes, args.fornecedor as string) : null;
+
+      const supabase = await criarCliente();
+      const { data: existentes, error: e1 } = await supabase
+        .from("fin_lancamentos")
+        .select("id, valor_total, data_vencimento, situacao, documento")
+        .eq("empresa_id", b.empresa.id)
+        .eq("data_vencimento", vencimento);
+      if (e1) throw new Error(e1.message);
+      const repetido = lancamentoRepetido(existentes ?? [], documento, vencimento, centavos);
+      if (repetido) throw new ErroDeUso(`Já existe um lançamento de ${documento} com vencimento ${vencimento} e esse valor (id ${repetido.id}). Nada foi gravado.`);
+
+      let nota: { id: string; numero: string | null } | null = null;
+      if (args.nota_chave) {
+        const { data, error } = await supabase
+          .from("fin_estoque_notas")
+          .select("id, numero")
+          .eq("empresa_id", b.empresa.id)
+          .eq("chave", args.nota_chave as string)
+          .maybeSingle();
+        if (error) throw new Error(error.message);
+        if (!data) throw new ErroDeUso("Nota fiscal com essa chave não encontrada em Notas fiscais. Lance sem nota_chave ou cadastre a nota antes.");
+        nota = data;
+      }
+
+      const { data: id, error: e2 } = await supabase.rpc("fin_lancar", {
+        p_empresa: b.empresa.id,
+        p_direcao: (args.direcao as string | undefined) ?? "saida",
+        p_valor_total: centavos / 100,
+        p_conta_caixa: caixa.id,
+        p_situacao: "previsto",
+        p_competencia: competencia,
+        p_vencimento: vencimento,
+        p_liquidacao: null,
+        p_descricao: descricao,
+        p_documento: documento,
+        p_juros_nao_segregados: false,
+        p_rateios: [{ conta_id: conta.id, valor: centavos / 100 }],
+        p_contraparte: fornecedor?.id ?? null,
+        p_observacoes: (args.observacoes as string | undefined) ?? null,
+      });
+      if (e2) {
+        if (/permission|row-level|violates/i.test(e2.message)) throw new ErroDeUso(`O AXIS recusou o lançamento: ${e2.message}`);
+        throw new Error(e2.message);
+      }
+
+      let notaLigada = false;
+      if (nota) {
+        const { error } = await supabase.from("fin_estoque_notas_lancamentos").insert({ empresa_id: b.empresa.id, nota_id: nota.id, lancamento_id: id });
+        if (error) console.error("[mcp] lançamento gravado sem ligar a nota", id, error.message);
+        notaLigada = !error;
+      }
+      revalidatePath("/", "layout");
+      return {
+        gravado: true,
+        lancamento_id: id,
+        empresa: b.empresa.nome,
+        descricao,
+        documento,
+        direcao: (args.direcao as string | undefined) ?? "saida",
+        valor: centavos / 100,
+        vencimento,
+        competencia,
+        conta: `${conta.codigo} ${conta.nome}`,
+        conta_caixa: caixa.nome,
+        fornecedor: fornecedor?.nome ?? null,
+        nota_fiscal: nota ? { numero: nota.numero, ligada: notaLigada } : null,
       };
     },
   },
