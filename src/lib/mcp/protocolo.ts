@@ -15,6 +15,8 @@ export type Ferramenta = {
   title: string;
   description: string;
   inputSchema: Esquema;
+  // Ferramenta que grava (só criar_lancamento_previsto). As demais só leem.
+  gravacao?: boolean;
   executar: (args: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -25,7 +27,8 @@ export type Resposta = { jsonrpc: "2.0"; id: string | number | null; result?: un
 export class ErroDeUso extends Error {}
 
 const INSTRUCOES =
-  "Dados do AXIS, o sistema da assessoria: empresas (clínicas), diagnósticos e financeiro gerencial. Só leitura. " +
+  "Dados do AXIS, o sistema da assessoria: empresas (clínicas), diagnósticos e financeiro gerencial. Só leitura, com uma exceção: " +
+  "criar_lancamento_previsto inclui um lançamento previsto (ex.: boleto de nota fiscal), sem alterar nem apagar nada. " +
   "Comece por listar_empresas para achar o id da empresa. Valores em reais; datas no formato AAAA-MM-DD. " +
   "O que aparece depende das permissões da conta que fez o login.";
 
@@ -90,12 +93,12 @@ export async function tratarMensagem(
         jsonrpc: "2.0",
         id,
         result: {
-          tools: ferramentas.map(({ name, title, description, inputSchema }) => ({
+          tools: ferramentas.map(({ name, title, description, inputSchema, gravacao }) => ({
             name,
             title,
             description,
             inputSchema,
-            annotations: { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+            annotations: { title, readOnlyHint: !gravacao, destructiveHint: false, idempotentHint: !gravacao, openWorldHint: false },
           })),
         },
       };
@@ -111,7 +114,7 @@ export async function tratarMensagem(
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(dados) }], isError: false } };
       } catch (e) {
         registrar?.(ferramenta.name, args, false);
-        const texto = e instanceof ErroDeUso ? e.message : "Não foi possível consultar o AXIS agora. Tente de novo em instantes.";
+        const texto = e instanceof ErroDeUso ? e.message : (ferramenta.gravacao ? "Não foi possível gravar no AXIS agora." : "Não foi possível consultar o AXIS agora.") + " Tente de novo em instantes.";
         if (!(e instanceof ErroDeUso)) console.error("[mcp] erro na ferramenta", ferramenta.name, e);
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: texto }], isError: true } };
       }

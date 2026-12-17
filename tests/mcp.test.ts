@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { abrir, selar } from "@/lib/mcp/cripto";
 import { conferirPkce, lerPedidoAutorizacao, retornoPermitido, urlDeRetorno } from "@/lib/mcp/oauth";
 import { tratarMensagem, validarArgumentos, ErroDeUso, type Ferramenta } from "@/lib/mcp/protocolo";
-import { fetchSomenteLeitura, requisicaoDeLeitura } from "@/lib/mcp/somente-leitura";
+import { fetchSomenteLeitura, gravacaoPermitida, requisicaoDeLeitura } from "@/lib/mcp/somente-leitura";
 
 const SEGREDO = "s".repeat(40);
 
@@ -100,16 +100,26 @@ describe("trava de somente leitura", () => {
     expect(requisicaoDeLeitura(`${URL}/rest/v1/rpc/fin_saldos/x`, "POST")).toBe(false);
     expect(requisicaoDeLeitura(`${URL}/storage/v1/object/logos/x`, "POST")).toBe(false);
   });
+  it("libera só a inclusão do lançamento previsto e a ligação com a nota", () => {
+    expect(gravacaoPermitida(`${URL}/rest/v1/rpc/fin_lancar`, "POST")).toBe(true);
+    expect(gravacaoPermitida(`${URL}/rest/v1/fin_estoque_notas_lancamentos`, "POST")).toBe(true);
+    expect(gravacaoPermitida(`${URL}/rest/v1/fin_estoque_notas_lancamentos?id=eq.1`, "DELETE")).toBe(false);
+    expect(gravacaoPermitida(`${URL}/rest/v1/fin_estoque_notas_lancamentos`, "PATCH")).toBe(false);
+    expect(gravacaoPermitida(`${URL}/rest/v1/fin_lancamentos`, "POST")).toBe(false);
+    expect(gravacaoPermitida(`${URL}/rest/v1/rpc/fin_editar_lancamento`, "POST")).toBe(false);
+    expect(gravacaoPermitida(`${URL}/rest/v1/rpc/fin_lancar`, "GET")).toBe(false);
+  });
   it("o fetch recusa antes de sair", async () => {
     let chamadas = 0;
     const f = fetchSomenteLeitura(async () => {
       chamadas++;
       return new Response("[]");
     });
-    await expect(f(`${URL}/rest/v1/empresas`, { method: "DELETE" })).rejects.toThrow(/só de leitura/);
+    await expect(f(`${URL}/rest/v1/empresas`, { method: "DELETE" })).rejects.toThrow(/bloqueada/);
     await expect(f(new Request(`${URL}/rest/v1/empresas`, { method: "PATCH", body: "{}" }))).rejects.toThrow();
     await f(`${URL}/rest/v1/empresas`);
-    expect(chamadas).toBe(1);
+    await f(`${URL}/rest/v1/rpc/fin_lancar`, { method: "POST", body: "{}" });
+    expect(chamadas).toBe(2);
   });
 });
 
@@ -152,6 +162,14 @@ describe("protocolo MCP", () => {
     expect(r.tools).toHaveLength(1);
     expect(r.tools[0]).toMatchObject({ name: "eco", annotations: { readOnlyHint: true, destructiveHint: false } });
     expect(r.tools[0]).not.toHaveProperty("executar");
+  });
+  it("marca a ferramenta que grava", async () => {
+    const grava: Ferramenta = { ...eco, name: "grava", gravacao: true };
+    const r = (await tratarMensagem({ jsonrpc: "2.0", id: 1, method: "tools/list" }, [eco, grava]))?.result as {
+      tools: { name: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean } }[];
+    };
+    expect(r.tools[1]).not.toHaveProperty("gravacao");
+    expect(r.tools[1].annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false });
   });
   it("chama a ferramenta e devolve JSON em texto", async () => {
     const r = (await rpc("tools/call", { name: "eco", arguments: { texto: "oi" } }))?.result as { content: { text: string }[]; isError: boolean };

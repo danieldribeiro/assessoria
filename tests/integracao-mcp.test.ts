@@ -65,7 +65,7 @@ describe.skipIf(!ligado)("conector do Claude contra o banco de testes", { timeou
     expect((await chamar("falso", { jsonrpc: "2.0", id: 1, method: "tools/list" })).status).toBe(401);
   });
 
-  it("apresenta-se e lista as 9 ferramentas", async () => {
+  it("apresenta-se e lista as 10 ferramentas", async () => {
     const ini = await chamar(equipe, {
       jsonrpc: "2.0",
       id: 1,
@@ -75,7 +75,7 @@ describe.skipIf(!ligado)("conector do Claude contra o banco de testes", { timeou
     expect(ini.status).toBe(200);
     expect(ini.corpo.result.serverInfo).toBeTruthy();
     const lista = await chamar(equipe, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(lista.corpo.result.tools).toHaveLength(9);
+    expect(lista.corpo.result.tools).toHaveLength(10);
   });
 
   it("equipe: todas as ferramentas respondem sem erro", async () => {
@@ -113,6 +113,30 @@ describe.skipIf(!ligado)("conector do Claude contra o banco de testes", { timeou
     const contasB = await ferramenta(cliente, "plano_de_contas", { empresa_id: EMPRESA_B });
     // Ou a consulta recusa, ou volta sem nenhuma conta da Clínica B.
     if (!contasB.erro) expect(JSON.stringify(contasB.dados)).not.toMatch(/"codigo"/);
+  });
+
+  it("cria o lançamento previsto uma vez só e respeita as regras do banco", async () => {
+    const plano = await ferramenta(equipe, "plano_de_contas", { empresa_id: EMPRESA_A });
+    const conta = (plano.dados.contas as { codigo: string; tipo: string; ativa: boolean }[]).find((c) => c.tipo === "analitica" && c.ativa);
+    const caixa = (plano.dados.contas_de_caixa as { nome: string; ativa: boolean }[]).find((c) => c.ativa);
+    expect(conta && caixa).toBeTruthy();
+    const args = {
+      empresa_id: EMPRESA_A,
+      descricao: "Teste de integração do conector",
+      valor: 12.34,
+      vencimento: "2027-01-07",
+      conta: conta!.codigo,
+      conta_caixa: caixa!.nome,
+      documento: `TESTE ${Date.now()}`,
+    };
+    const primeiro = await ferramenta(equipe, "criar_lancamento_previsto", args);
+    expect(primeiro.erro, String(primeiro.dados)).toBe(false);
+    expect(primeiro.dados).toMatchObject({ gravado: true, valor: 12.34, vencimento: "2027-01-07" });
+    const repetido = await ferramenta(equipe, "criar_lancamento_previsto", args);
+    expect(repetido.erro).toBe(true);
+    expect(repetido.dados).toMatch(/Já existe/);
+    const deOutra = await ferramenta(cliente, "criar_lancamento_previsto", { ...args, empresa_id: EMPRESA_B });
+    expect(deOutra.erro).toBe(true);
   });
 
   it("renova o token pelo refresh e o novo token funciona", async () => {
