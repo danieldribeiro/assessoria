@@ -15,10 +15,12 @@ import { AbaLancamentos } from "@/app/(app)/empresas/[id]/financeiro/lancamentos
 import { AbaPainel, lerFiltros } from "@/app/(app)/empresas/[id]/financeiro/painel";
 import { AbaResultado } from "@/app/(app)/empresas/[id]/financeiro/resultado";
 import { AbaTransferencias } from "@/app/(app)/empresas/[id]/financeiro/transferencias";
+import { TelaFinanceiro } from "@/app/(app)/empresas/[id]/financeiro/tela";
 import { AbasCentral } from "../abas";
 
 // Financeiro na central da clínica: as mesmas telas da equipe, só para ver.
-// Quem decide o que volta é o banco (pode_usar_financeiro): o cliente só lê, e só com a chave da empresa ligada.
+// Quem a equipe deixou editar (0030) recebe as telas completas da equipe, com lançar e editar, só desta empresa.
+// Quem decide o que volta e o que grava é o banco (pode_usar_financeiro).
 const ABAS: { aba: string; nome: string; icone: LucideIcon }[] = [
   { aba: "painel", nome: "Painel", icone: LayoutDashboard },
   { aba: "resultado", nome: "Resultado", icone: Scale },
@@ -43,6 +45,23 @@ export default async function PaginaCentralFinanceiro({ params, searchParams }: 
   const periodo = lerPeriodo(valor("de"), valor("ate"), hoje());
   const { de, ate } = periodo;
   const dados = await carregarBaseFinanceira(empresaId, "central");
+
+  if (dados.edita) {
+    return (
+      <>
+        <div className="mb-6 flex flex-wrap items-center gap-4">
+          <LogoEmpresa nome={empresa.nome} logo={empresa.logo_url} largo className="size-14 text-lg" />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{empresa.nome}</h1>
+            <p className="mt-1 text-sm text-slate-500">Financeiro da empresa. Você pode lançar e editar, como a assessoria.</p>
+          </div>
+        </div>
+        <AbasCentral empresaId={empresaId} atual="financeiro" financeiro />
+        <TelaFinanceiro dados={dados} valor={valor} caminho={`/central/${empresaId}/financeiro`} />
+      </>
+    );
+  }
+
   const aba = ABAS.some((a) => a.aba === valor("aba")) ? valor("aba")! : "painel";
   const filtros = lerFiltros(valor, dados.contas, dados.caixas, dados.contrapartes);
   const ordem = (valor("ordem") ?? "") in ORDENS ? (valor("ordem") as Ordem) : "recentes";
