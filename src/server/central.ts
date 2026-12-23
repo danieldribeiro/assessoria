@@ -108,6 +108,14 @@ export async function definirFinanceiroNaCentral(empresaId: string, ligado: bool
   atualizarTelas();
 }
 
+// Deixa (ou não) quem tem este acesso à central lançar e editar o financeiro desta empresa (0030).
+export async function definirEdicaoFinanceiro(acessoId: string, ligado: boolean) {
+  const supabase = await criarCliente();
+  const { error } = await supabase.from("acessos_central").update({ edita_financeiro: ligado }).eq("id", acessoId);
+  exigir(error);
+  atualizarTelas();
+}
+
 export async function definirPapel(perfilId: string, papel: "equipe" | "cliente") {
   const supabase = await criarCliente();
   const { error } = await supabase.rpc("definir_papel", { p_perfil: perfilId, p_papel: papel });

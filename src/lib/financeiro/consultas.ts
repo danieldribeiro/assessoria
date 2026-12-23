@@ -63,8 +63,10 @@ export const carregarBaseFinanceira = cache(async (empresaId: string, origem: "e
     // A chave da 0012: o financeiro desta empresa aparece na central da clínica (só para ver).
     naCentral: empresa.financeiro_na_central === true,
     // A opção da 0018: esta empresa controla estoque (insumos, contagens e variação de estoque na DRE).
-    // Na central o nome vem por outra função, sem a opção: lá o resultado fica sem a variação.
-    estoqueAtivo: empresa.estoque_ativo === true && !e6,
+    // Na central, só quem edita o financeiro (0030) usa o estoque; quem só vê fica com o resultado sem a variação.
+    estoqueAtivo: empresa.estoque_ativo === true && !e6 && (origem === "equipe" || empresa.edita === true),
+    // A marcação da 0030: na central, esta pessoa lança e edita o financeiro desta empresa. A equipe sempre edita.
+    edita: origem === "equipe" || empresa.edita === true,
     contas: (contas ?? []) as ContaPlano[],
     caixas: (caixas ?? []).map((c) => ({ ...c, saldo_inicial: Number(c.saldo_inicial) })) as ContaCaixa[],
     contrapartes: (contrapartes ?? []) as Contraparte[],

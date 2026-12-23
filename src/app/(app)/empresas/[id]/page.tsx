@@ -22,12 +22,13 @@ import { enderecoEmLinhas, type Contato, type Diagnostico, type Empresa } from "
 import { formatarData, formatarPeriodo } from "@/lib/datas";
 import { listarEquipe, ultimasAreas, usuarioAtual } from "@/lib/consultas";
 import { criarCliente } from "@/lib/supabase/server";
-import { definirFinanceiroNaCentral, liberarAcesso, reenviarConvite, removerAcesso } from "@/server/central";
+import { definirEdicaoFinanceiro, definirFinanceiroNaCentral, liberarAcesso, reenviarConvite, removerAcesso } from "@/server/central";
 import { criarDiagnostico } from "@/server/diagnosticos";
 import { definirEstoqueAtivo } from "@/server/estoque";
 import { excluirContato, excluirEmpresa, salvarContato, salvarEmpresa } from "@/server/empresas";
 
-type Acesso = { id: string; email: string; nome: string | null; ultimo_acesso: string | null };
+// edita_financeiro vem da migration 0030: sem ela, a coluna não vem e o botão não aparece.
+type Acesso = { id: string; email: string; nome: string | null; ultimo_acesso: string | null; edita_financeiro?: boolean };
 
 type EmpresaDetalhe = Empresa & {
   contatos: Contato[];
@@ -46,7 +47,7 @@ export default async function PaginaEmpresa({ params }: PageProps<"/empresas/[id
     supabase
       .from("empresas")
       .select(
-        "*, contatos(*), acessos_central(id, email, nome, ultimo_acesso), diagnosticos(*, responsavel:perfis!responsavel_id(nome))",
+        "*, contatos(*), acessos_central(*), diagnosticos(*, responsavel:perfis!responsavel_id(nome))",
       )
       .eq("id", id)
       .maybeSingle(),
@@ -344,7 +345,7 @@ function CentralDaClinica({ empresa }: { empresa: EmpresaDetalhe }) {
           <p className="rounded-md bg-marca-50 px-3 py-2 text-sm text-marca-800">
             Ao liberar, o AXIS manda um convite para este e-mail. A pessoa toca em “Aceitar convite”, cria a própria
             senha e já entra. Depois, entra sempre com e-mail e senha; se esquecer, usa “Esqueci minha senha”. Ela vê só
-            esta clínica, só os diagnósticos publicados e, se você ligar, o financeiro (só para ver, sem editar nada).
+            esta clínica, só os diagnósticos publicados e, se você ligar, o financeiro (só para ver; com “Deixar editar”, ela também lança e edita o financeiro desta clínica).
           </p>
           <Campo rotulo="Nome">
             <Entrada name="nome" defaultValue={sugestoes[0]?.nome ?? ""} />
@@ -370,6 +371,7 @@ function CentralDaClinica({ empresa }: { empresa: EmpresaDetalhe }) {
                   {a.ultimo_acesso
                     ? `entrou em ${formatarData(a.ultimo_acesso.slice(0, 10))}`
                     : "convite enviado, ainda não entrou"}
+                  {a.edita_financeiro && empresa.financeiro_na_central && " · lança e edita o financeiro"}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -381,6 +383,20 @@ function CentralDaClinica({ empresa }: { empresa: EmpresaDetalhe }) {
                     className={classeBotao("fantasma", true)}
                   >
                     Reenviar convite
+                  </BotaoAcao>
+                )}
+                {a.edita_financeiro !== undefined && empresa.financeiro_na_central && (
+                  <BotaoAcao
+                    acao={definirEdicaoFinanceiro.bind(null, a.id, !a.edita_financeiro)}
+                    pergunta={
+                      a.edita_financeiro
+                        ? `${a.email} volta a só ver o financeiro, sem lançar nem editar. Confirmar?`
+                        : `Deixar ${a.email} lançar e editar o financeiro desta empresa (lançamentos, cartões, extratos, notas, estoque e cadastros), com as mesmas telas da equipe? Só desta empresa; diagnósticos continuam com a assessoria.`
+                    }
+                    aviso={a.edita_financeiro ? "Agora só vê o financeiro" : "Agora lança e edita o financeiro"}
+                    className={classeBotao("fantasma", true)}
+                  >
+                    {a.edita_financeiro ? "Só ver" : "Deixar editar"}
                   </BotaoAcao>
                 )}
                 <BotaoExcluir
