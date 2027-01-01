@@ -329,27 +329,31 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
                             ) : (
                               <label className="flex items-center gap-1.5">
                                 <span className="whitespace-nowrap text-xs text-slate-500">1 {i.unidade} =</span>
-                                <input
-                                  key={`${i.conteudo}`}
-                                  name={`conteudo_${i.id}`}
-                                  defaultValue={paraCampoBR(i.conteudo)}
-                                  inputMode="decimal"
-                                  placeholder="—"
-                                  aria-label={`Conteúdo de 1 ${i.unidade} de ${i.nome}`}
-                                  className={cx(classeInput, "w-20 px-2 py-1 text-right tabular-nums")}
-                                />
-                                <select
-                                  name={`medida_${i.id}`}
-                                  defaultValue={i.conteudo_medida ?? "g"}
-                                  aria-label={`Medida do conteúdo de ${i.nome}`}
-                                  className={cx(classeInput, "w-16 px-2 py-1")}
-                                >
-                                  {MEDIDAS_CONTEUDO.map((m) => (
-                                    <option key={m} value={m}>
-                                      {m}
-                                    </option>
-                                  ))}
-                                </select>
+                                <span className="w-20 shrink-0">
+                                  <input
+                                    key={`${i.conteudo}`}
+                                    name={`conteudo_${i.id}`}
+                                    defaultValue={paraCampoBR(i.conteudo)}
+                                    inputMode="decimal"
+                                    placeholder="—"
+                                    aria-label={`Conteúdo de 1 ${i.unidade} de ${i.nome}`}
+                                    className={cx(classeInput, "px-2 py-1 text-right tabular-nums")}
+                                  />
+                                </span>
+                                <span className="w-20 shrink-0">
+                                  <select
+                                    name={`medida_${i.id}`}
+                                    defaultValue={i.conteudo_medida ?? "g"}
+                                    aria-label={`Medida do conteúdo de ${i.nome}`}
+                                    className={cx(classeInput, "px-2 py-1")}
+                                  >
+                                    {MEDIDAS_CONTEUDO.map((m) => (
+                                      <option key={m} value={m}>
+                                        {m}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </span>
                               </label>
                             )}
                             {comCompra && !medidaPadronizada(i.unidade) && <MudarUnidade item={i} fichas={fichas.get(i.id) ?? []} />}
