@@ -13,7 +13,7 @@ import { ContextoNotas, EditorNotas, type NotaGravada } from "./editor-nota";
 import { FiltroLista } from "./filtro-lista";
 
 const real = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const custo4 = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 4 });
+const custoUn = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 6 });
 const qtd = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 4 });
 const dataBR = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
 
@@ -232,7 +232,7 @@ export async function AbaNotas({
                                     <td className="px-5 py-2 text-right tabular-nums" title={`item ${real(i.valor)} + serviço ${real(i.servico)} + frete ${real(i.frete)}`}>
                                       {real(i.custo)}
                                     </td>
-                                    {estoque && <td className="px-5 py-2 text-right tabular-nums">{insumo && q > 0 ? `${custo4.format(i.custo / 100 / q)}/${insumo.unidade}` : "—"}</td>}
+                                    {estoque && <td className="px-5 py-2 text-right tabular-nums">{insumo && q > 0 ? `${custoUn.format(i.custo / 100 / q)}/${insumo.unidade}` : "—"}</td>}
                                   </tr>
                                 );
                               })}

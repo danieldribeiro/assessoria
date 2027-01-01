@@ -3,16 +3,17 @@ import Link from "next/link";
 import { BotaoAcao } from "@/components/controles";
 import { Formulario } from "@/components/formulario";
 import { CabecalhoCartao, Cartao, Etiqueta, Vazio, classeBotao, classeInput, cx, classeTabela as t } from "@/components/ui";
-import { carregarContagens, carregarItensEstoque } from "@/lib/financeiro/consultas";
-import { MEDIDAS_CONTEUDO, linhaComCusto, medidaPadronizada, paraBusca, resumoContagem, valorLinha } from "@/lib/financeiro/estoque";
+import { carregarContagens, carregarItensEstoque, carregarProdutos } from "@/lib/financeiro/consultas";
+import { MEDIDAS_CONTEUDO, linhaComCusto, medidaPadronizada, paraBusca, resumoContagem, unidadesIguais, valorLinha } from "@/lib/financeiro/estoque";
 import { FiltroLista } from "./filtro-lista";
 import { paraCampoBR } from "@/lib/numeros";
 import { apagarContagem, fecharContagem, reabrirContagem, salvarCustos } from "@/server/estoque";
+import { CompraInsumo, MudarUnidade } from "./compra-insumo";
 import { ImportarContagem, ImportarCustos } from "./importar-estoque";
 import { NovoInsumo } from "./novo-insumo";
 
 const moeda = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const custo = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 4 });
+const custo = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 6 });
 const qtd = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 3 });
 const dataBR = (iso: string) => iso.split("-").reverse().join("/");
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
@@ -40,7 +41,7 @@ export async function AbaContagens({ empresa, contagemId }: { empresa: { id: str
 
   return (
     <div className="space-y-6">
-      {aberta && <DetalheContagem contagem={aberta} />}
+      {aberta && <DetalheContagem contagem={aberta} unidades={new Map(itens.map((i) => [i.id, i.unidade]))} />}
 
       <Cartao className="overflow-x-auto">
         <CabecalhoCartao titulo="Contagens de estoque" contagem={contagens.length}>
@@ -104,8 +105,14 @@ function Situacao({ contagem: c }: { contagem: ContagemComValores }) {
   );
 }
 
-function DetalheContagem({ contagem: c }: { contagem: ContagemComValores }) {
+function DetalheContagem({ contagem: c, unidades }: { contagem: ContagemComValores; unidades: Map<string, string> }) {
   const fechada = c.situacao === "fechada";
+  // Contado numa unidade que não converte para a do insumo: a quantidade é multiplicada por um custo de outra unidade.
+  const outraUnidade = (l: ContagemComValores["linhas"][number]) => {
+    const u = l.item_id ? unidades.get(l.item_id) : undefined;
+    return !fechada && !l.fora_do_cmv && l.quantidade > 0 && u && l.unidade_origem && !unidadesIguais(u, l.unidade_origem) ? u : null;
+  };
+  const diferentes = c.linhas.filter(outraUnidade).length;
   return (
     <Cartao className="overflow-x-auto">
       <CabecalhoCartao titulo={`Contagem de ${dataBR(c.data)}`}>
@@ -161,6 +168,16 @@ function DetalheContagem({ contagem: c }: { contagem: ContagemComValores }) {
           ou marque-os como fora do CMV. Item com quantidade zero não precisa de custo.
         </p>
       )}
+      {diferentes > 0 && (
+        <p className="border-b border-slate-100 bg-amber-50 px-5 py-2.5 text-sm text-amber-800">
+          {plural(diferentes, "item foi contado", "itens foram contados")} em unidade diferente da do insumo, e o valor pode estar errado. Ajuste a
+          unidade na{" "}
+          <Link href="?aba=insumos" className="font-medium underline">
+            aba Insumos
+          </Link>{" "}
+          antes de fechar.
+        </p>
+      )}
       <table className={t.tabela}>
         <thead className={t.cabeca}>
           <tr>
@@ -187,6 +204,11 @@ function DetalheContagem({ contagem: c }: { contagem: ContagemComValores }) {
                     </Etiqueta>
                   )
                 )}
+                {outraUnidade(l) && (
+                  <Etiqueta className="ml-2" tom="ambar">
+                    contado em {l.unidade_origem}, insumo em {outraUnidade(l)}
+                  </Etiqueta>
+                )}
                 {l.categoria_origem && <span className="block text-xs text-slate-500">{l.categoria_origem}</span>}
               </td>
               <td className="whitespace-nowrap px-5 py-2 text-right tabular-nums">
@@ -204,20 +226,25 @@ function DetalheContagem({ contagem: c }: { contagem: ContagemComValores }) {
   );
 }
 
-// Insumos (0018): custo por unidade contada (kg, pacote, unidade) e a marca "fora do CMV" (limpeza, por exemplo).
+// Insumos (0018): preço de compra, de onde sai o custo por g, ml ou unidade (0031), e a marca "fora do CMV" (limpeza, por exemplo).
 export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
   // Em ordem alfabética, como no editor de fichas (a categoria aparece embaixo do nome).
-  const itens = (await carregarItensEstoque(empresa.id)).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  const [lidos, produtos] = await Promise.all([carregarItensEstoque(empresa.id), carregarProdutos(empresa.id)]);
+  const itens = lidos.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const semCusto = itens.filter((i) => !i.fora_do_cmv && i.custo_unitario === null).length;
   // Conteúdo de 1 unidade (0021): só aparece depois da migração e só para insumo contado por unidade, pacote, caixa...
   const comConteudo = itens.length > 0 && "conteudo" in itens[0];
+  // Preço de compra (0031): antes da migração, a coluna continua sendo o custo por unidade.
+  const comCompra = itens.length > 0 && "compra_preco" in itens[0];
+  const fichas = new Map<string, { produto: string; quantidade: number }[]>();
+  for (const p of produtos) for (const l of p.ficha) fichas.set(l.item_id, [...(fichas.get(l.item_id) ?? []), { produto: p.nome, quantidade: l.quantidade }]);
   return (
     <div className="space-y-6">
       <Cartao>
         <CabecalhoCartao titulo="Insumos" contagem={itens.length}>
           <NovoInsumo
             empresaId={empresa.id}
-            unidades={[...new Set(["un", "kg", "g", "L", "ml", "pct", "cx", ...itens.map((i) => i.unidade)])]}
+            unidades={[...new Set(["kg", "g", "L", "ml", "un", "pct", "cx", ...itens.map((i) => i.unidade)])]}
             categorias={[...new Set(itens.map((i) => i.categoria).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "pt-BR"))}
           />
           {itens.length > 0 && <ImportarCustos empresaId={empresa.id} insumos={itens.map((i) => i.nome)} />}
@@ -251,7 +278,7 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
                   <thead className={t.cabeca}>
                     <tr>
                       <th className={t.th}>Insumo</th>
-                      <th className={`${t.th} w-40`}>Custo por unidade</th>
+                      <th className={cx(t.th, comCompra ? "w-80" : "w-40")}>{comCompra ? "Preço de compra" : "Custo por unidade"}</th>
                       {comConteudo && (
                         <th className={`${t.th} w-56`} title="Para a ficha técnica aceitar g, ml ou pacote em insumo contado por unidade, pacote ou caixa">
                           Conteúdo de 1 unidade
@@ -278,18 +305,22 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
                           {i.categoria && <span className="block text-xs text-slate-500">{i.categoria}</span>}
                         </td>
                         <td className="px-5 py-2">
-                          <label className="flex items-center gap-1.5">
-                            <span className="text-xs text-slate-400">R$</span>
-                            <input
-                              name={`custo_${i.id}`}
-                              defaultValue={paraCampoBR(i.custo_unitario)}
-                              inputMode="decimal"
-                              placeholder="0,00"
-                              aria-label={`Custo de ${i.nome} por ${i.unidade}`}
-                              className={cx(classeInput, "w-24 px-2 py-1 text-right tabular-nums")}
-                            />
-                            <span className="whitespace-nowrap text-xs text-slate-500">/ {i.unidade}</span>
-                          </label>
+                          {comCompra ? (
+                            <CompraInsumo key={[i.unidade, i.compra_preco, i.compra_quantidade, i.compra_medida, i.conteudo, i.conteudo_medida].join("|")} item={i} />
+                          ) : (
+                            <label className="flex items-center gap-1.5">
+                              <span className="text-xs text-slate-400">R$</span>
+                              <input
+                                name={`custo_${i.id}`}
+                                defaultValue={paraCampoBR(i.custo_unitario)}
+                                inputMode="decimal"
+                                placeholder="0,00"
+                                aria-label={`Custo de ${i.nome} por ${i.unidade}`}
+                                className={cx(classeInput, "w-24 px-2 py-1 text-right tabular-nums")}
+                              />
+                              <span className="whitespace-nowrap text-xs text-slate-500">/ {i.unidade}</span>
+                            </label>
+                          )}
                         </td>
                         {comConteudo && (
                           <td className="px-5 py-2">
@@ -299,6 +330,7 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
                               <label className="flex items-center gap-1.5">
                                 <span className="whitespace-nowrap text-xs text-slate-500">1 {i.unidade} =</span>
                                 <input
+                                  key={`${i.conteudo}`}
                                   name={`conteudo_${i.id}`}
                                   defaultValue={paraCampoBR(i.conteudo)}
                                   inputMode="decimal"
@@ -320,6 +352,7 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
                                 </select>
                               </label>
                             )}
+                            {comCompra && !medidaPadronizada(i.unidade) && <MudarUnidade item={i} fichas={fichas.get(i.id) ?? []} />}
                           </td>
                         )}
                         <td className="px-5 py-2 text-center">
@@ -341,10 +374,13 @@ export async function AbaInsumos({ empresa }: { empresa: { id: string } }) {
         )}
       </Cartao>
       <p className="text-xs text-slate-500">
-        O custo é por unidade contada: se o café é contado em kg, o custo é do kg. Marque como fora do CMV o que é
+        {comCompra
+          ? "Informe quanto pagou e por quanto: R$ 36,90 por 1 kg vira R$ 0,0369 por g. Peso fica sempre em g e volume em ml, na ficha técnica e na contagem; planilha em kg ou L é convertida ao importar. "
+          : "O custo é por unidade contada: se o café é contado em kg, o custo é do kg. "}
+        Marque como fora do CMV o que é
         contado mas não é custo da mercadoria vendida (material de limpeza, por exemplo): entra na contagem com valor zero.
         Mudar um custo atualiza as contagens em rascunho; as fechadas guardam o custo do dia em que foram fechadas. O conteúdo de 1
-        unidade (ex.: 1 un de leite = 1 L) só serve para a ficha técnica aceitar g ou ml; não muda a contagem.
+        unidade (ex.: 1 un de leite = 1 L) serve para a ficha técnica e a compra aceitarem g ou ml.
       </p>
       <Regra />
     </div>

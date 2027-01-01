@@ -305,6 +305,7 @@ export async function carregarItensEstoque(empresaId: string) {
     ...i,
     custo_unitario: numeroOuNulo(i.custo_unitario),
     ...("conteudo" in i ? { conteudo: numeroOuNulo(i.conteudo) } : {}),
+    ...("compra_preco" in i ? { compra_preco: numeroOuNulo(i.compra_preco), compra_quantidade: numeroOuNulo(i.compra_quantidade) } : {}), // 0031
   })) as ItemEstoque[];
 }
 

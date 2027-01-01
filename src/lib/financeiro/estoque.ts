@@ -16,6 +16,10 @@ export type ItemEstoque = {
   ativo: boolean;
   conteudo?: number | null; // 0021: quanto vale 1 unidade contada (ex.: 1 un = 100 g)
   conteudo_medida?: string | null;
+  // 0031: o preço de compra (ex.: 36,90 por 1 kg), de onde sai o custo_unitario. undefined antes da migração.
+  compra_preco?: number | null;
+  compra_quantidade?: number | null;
+  compra_medida?: string | null;
 };
 
 export type Contagem = {
@@ -41,7 +45,8 @@ export type LinhaContagem = {
   ordem: number;
 };
 
-export type ItemImportado = { nome: string; categoria: string | null; unidade: string; quantidade: number };
+// unidade null: a planilha não diz; a quantidade vale na unidade do insumo.
+export type ItemImportado = { nome: string; categoria: string | null; unidade: string | null; quantidade: number };
 
 // ---------------------------------------------------------------------------
 // Leitura de planilhas
@@ -125,7 +130,7 @@ export function lerContagem(linhas: Celula[][]): { data: string | null; itens: I
     itens.push({
       nome,
       categoria: cCategoria >= 0 ? String(l?.[cCategoria] ?? "").trim() || null : null,
-      unidade: (cUnidade >= 0 ? String(l?.[cUnidade] ?? "").trim() : "") || "un",
+      unidade: (cUnidade >= 0 ? String(l?.[cUnidade] ?? "").trim() : "") || null,
       quantidade,
     });
   }
@@ -253,7 +258,7 @@ export type LinhaVenda = {
   complemento?: boolean; // 0025: adicional digitado no mês (o relatório do PDV não traz)
 };
 export type VendaImportada = { nome: string; categoria: string | null; quantidade: number; valor: number | null };
-export type FichaImportada = { produto: string; categoria: string | null; itens: { insumo: string; unidade: string; quantidade: number }[] };
+export type FichaImportada = { produto: string; categoria: string | null; itens: { insumo: string; unidade: string | null; quantidade: number }[] };
 
 // Relatório de vendas por produto (PDV): colunas Produto e Quantidade; Categoria e Total de venda, se houver.
 // Linha sem nome (o total do relatório, por exemplo) fica de fora; o mesmo produto em duas linhas é somado.
@@ -317,7 +322,7 @@ export function lerFichas(linhas: Celula[][]): { fichas: FichaImportada[]; erros
     }
     const chave = normalizar(produto);
     const ficha = porProduto.get(chave) ?? { produto, categoria: cCategoria >= 0 ? String(l?.[cCategoria] ?? "").trim() || null : null, itens: [] };
-    ficha.itens.push({ insumo, unidade: (cUnidade >= 0 ? String(l?.[cUnidade] ?? "").trim() : "") || "un", quantidade });
+    ficha.itens.push({ insumo, unidade: (cUnidade >= 0 ? String(l?.[cUnidade] ?? "").trim() : "") || null, quantidade });
     porProduto.set(chave, ficha);
   }
   return { fichas: [...porProduto.values()], erros };
@@ -411,6 +416,41 @@ export function medidaPadronizada(unidade: string | null | undefined): string | 
   if (["ml", "mililitro", "mililitros"].includes(u)) return "ml";
   if (["l", "lt", "litro", "litros"].includes(u)) return "L";
   return null;
+}
+
+// Mesma unidade escrita de outro jeito ("UN" e "unidade", "Kg" e "quilo"). Igual a fin_estoque_medida (0031).
+const mesmaMedida = (u: string) => {
+  const t = u.trim().toLowerCase().replace(/\.$/, "");
+  if (["un", "und", "unid", "unidade", "unidades"].includes(t)) return "un";
+  if (["pct", "pacote", "pacotes"].includes(t)) return "pct";
+  return medidaPadronizada(t) ?? t;
+};
+export const unidadesIguais = (a: string, b: string) => mesmaMedida(a) === mesmaMedida(b);
+
+// Quantas `para` cabem em 1 `de`, entre medidas de peso ou de volume (kg → g: 1000). Nulo quando não converte.
+export function fatorMedida(de: string | null | undefined, para: string | null | undefined): number | null {
+  const d = MEDIDAS[medidaPadronizada(de) ?? ""];
+  const p = MEDIDAS[medidaPadronizada(para) ?? ""];
+  return d && p && d.tipo === p.tipo ? d.base / p.base : null;
+}
+
+// A menor unidade de uma medida (0031): kg → g e L → ml. O resto (un, pct, porção) fica como está.
+export function menorUnidade(unidade: string) {
+  const m = medidaPadronizada(unidade);
+  return m === "kg" ? "g" : m === "L" ? "ml" : (m ?? unidade.trim());
+}
+// A medida em que se costuma comprar e falar de preço: R$ por kg e por L, não por g e ml.
+export function medidaDeCompra(unidade: string) {
+  const m = medidaPadronizada(unidade);
+  return m === "g" ? "kg" : m === "ml" ? "L" : (m ?? unidade.trim());
+}
+
+// Custo de 1 unidade do insumo pelo preço de compra: preço ÷ quantidade na unidade do insumo.
+// R$ 36,90 por 1 kg, insumo em g → 36,90 ÷ 1000 = 0,0369. Nulo quando a medida não converte. É a conta do banco (0031).
+export function custoDaCompra(item: Pick<ItemEstoque, "unidade" | "conteudo" | "conteudo_medida">, preco: number, quantidade: number, medida: string): number | null {
+  const fator = opcoesMedida(item).find((o) => unidadesIguais(o.medida, medida))?.fator;
+  if (!fator || !(quantidade > 0)) return null;
+  return Number((preco / (quantidade * fator)).toFixed(8));
 }
 
 // fator = quantas unidades contadas cabem em 1 da medida escolhida (ex.: insumo em kg, medida g → 0,001).
