@@ -59,16 +59,23 @@ export function NovoInsumo({ empresaId, unidades, categorias }: { empresaId: str
         <Campo rotulo="Nome">
           <Entrada name="nome" required maxLength={120} placeholder="Ex.: Leite de aveia 1L" autoComplete="off" />
         </Campo>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Campo rotulo="Unidade em que é contado" dica="Como aparece na contagem: kg, L, un, pct, cx…">
-            <Entrada name="unidade" required maxLength={20} list="unidades-insumo" placeholder="un" autoComplete="off" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Campo rotulo="Preço de compra (opcional)">
+            <Entrada name="preco" inputMode="decimal" placeholder="36,90" className="text-right tabular-nums" />
           </Campo>
-          <Campo rotulo="Categoria (opcional)">
-            <Entrada name="categoria" maxLength={60} list="categorias-insumo" autoComplete="off" />
+          <Campo rotulo="Quantidade">
+            <Entrada name="quantidade" inputMode="decimal" defaultValue="1" className="text-right tabular-nums" />
+          </Campo>
+          <Campo rotulo="Medida">
+            <Entrada name="compra_medida" required maxLength={20} list="unidades-insumo" placeholder="kg" autoComplete="off" />
           </Campo>
         </div>
-        <Campo rotulo="Custo por unidade (opcional)" dica="Pode deixar em branco e informar depois na tabela de insumos.">
-          <Entrada name="custo" inputMode="decimal" placeholder="0,00" className="text-right tabular-nums sm:w-40" />
+        <p className="text-xs text-slate-500">
+          Quanto você paga e por quanto: R$ 36,90 por 1 kg vira R$ 0,0369 por g. Comprado em kg, o insumo é medido em g; em L, em ml.
+          Sem o preço agora, informe depois na tabela de insumos.
+        </p>
+        <Campo rotulo="Categoria (opcional)">
+          <Entrada name="categoria" maxLength={60} list="categorias-insumo" autoComplete="off" />
         </Campo>
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" name="fora_do_cmv" className="size-4 rounded border-slate-300 text-marca-600" />

@@ -18,7 +18,7 @@ export type InsumoFicha = {
 };
 type Linha = { chave: number; item_id: string; quantidade: string; medida: string };
 
-const real = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const real = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const qtd = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 4 });
 const pct = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
 

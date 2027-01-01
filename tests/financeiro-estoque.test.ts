@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { cmvTeorico, custoFicha, lerContagem, lerCustos, lerFichas, lerVendas, medidaInicial, medidaPadronizada, naMedida, numeroCelula, opcoesMedida, resumoContagem, valorLinha, variacoesEstoque } from "@/lib/financeiro/estoque";
+import { cmvTeorico, custoDaCompra, custoFicha, fatorMedida, lerContagem, lerCustos, lerFichas, lerVendas, medidaDeCompra, medidaInicial, medidaPadronizada, menorUnidade, naMedida, numeroCelula, opcoesMedida, resumoContagem, unidadesIguais, valorLinha, variacoesEstoque } from "@/lib/financeiro/estoque";
 import { ID_VARIACAO_ESTOQUE, montarDre, type Parcela } from "@/lib/financeiro/painel";
 import type { ContaPlano, Lancamento } from "@/lib/financeiro/dominio";
 import { lerPlanilha } from "@/lib/xlsx";
@@ -268,5 +268,31 @@ describe("medidas da ficha técnica", () => {
     expect(medidaPadronizada("lt")).toBe("L");
     expect(medidaPadronizada("Litros")).toBe("L");
     expect(medidaPadronizada("pct")).toBeNull();
+  });
+});
+
+describe("preço de compra e menor unidade (0031)", () => {
+  const sem = { conteudo: null, conteudo_medida: null };
+  it("R$ 36,90 por 1 kg dá R$ 0,0369 por g", () => {
+    expect(custoDaCompra({ unidade: "g", ...sem }, 36.9, 1, "kg")).toBe(0.0369);
+    expect(custoDaCompra({ unidade: "g", ...sem }, 12.9, 750, "g")).toBe(0.0172);
+    expect(custoDaCompra({ unidade: "ml", ...sem }, 62.28, 12, "L")).toBe(0.00519);
+  });
+  it("insumo contado em un usa o conteúdo; medida que não converte dá nulo", () => {
+    expect(custoDaCompra({ unidade: "un", conteudo: 1, conteudo_medida: "L" }, 62.28, 12, "L")).toBe(5.19);
+    expect(custoDaCompra({ unidade: "porção", ...sem }, 29.9, 1, "kg")).toBeNull();
+    expect(custoDaCompra({ unidade: "g", ...sem }, 29.9, 0, "kg")).toBeNull();
+  });
+  it("menor unidade e medida de compra", () => {
+    expect(["Kg", "litro", "g", "pct", "porção"].map(menorUnidade)).toEqual(["g", "ml", "g", "pct", "porção"]);
+    expect(["g", "ml", "un"].map(medidaDeCompra)).toEqual(["kg", "L", "un"]);
+    expect(fatorMedida("KG", "g")).toBe(1000);
+    expect(fatorMedida("L", "g")).toBeNull();
+    expect(unidadesIguais("UN", "unidade")).toBe(true);
+    expect(unidadesIguais("g", "porção")).toBe(false);
+  });
+  it("planilha sem coluna Unidade não inventa unidade", () => {
+    const r = lerContagem([["Produto", "Qtd Contada"], ["Café", 300]]);
+    expect("itens" in r && r.itens[0].unidade).toBeNull();
   });
 });

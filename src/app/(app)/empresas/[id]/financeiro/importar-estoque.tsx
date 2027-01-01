@@ -221,7 +221,7 @@ export function ImportarContagem({ empresaId, insumos }: { empresaId: string; in
   );
 }
 
-// Lista de custos: uma planilha com o nome do insumo e o custo por unidade contada. Atualiza só os insumos que já existem.
+// Lista de custos: uma planilha com o nome do insumo e o custo por kg, L ou unidade. Atualiza só os insumos que já existem.
 export function ImportarCustos({ empresaId, insumos }: { empresaId: string; insumos: string[] }) {
   const dialogo = useRef<HTMLDialogElement>(null);
   const [lido, setLido] = useState<{ custos: { nome: string; custo: number }[]; erros: string[] } | null>(null);
@@ -304,7 +304,7 @@ export function ImportarCustos({ empresaId, insumos }: { empresaId: string; insu
           <Campo
             key={chave}
             rotulo="Planilha de custos (.xlsx)"
-            dica="Uma coluna com o nome (Item, Produto ou Insumo) e uma de custo (o título começa com Custo). O custo é por unidade contada: por kg, por pacote, por unidade."
+            dica="Uma coluna com o nome (Item, Produto ou Insumo) e uma de custo (o título começa com Custo). O custo é por kg, por L, por pacote ou por unidade: nunca por g ou ml."
           >
             <input type="file" accept=".xlsx,.xls" disabled={ocupado} onChange={(e) => ler(e.target.files?.[0])} className={classeArquivo} />
           </Campo>
@@ -542,7 +542,7 @@ export function ImportarFichas({ empresaId, insumos }: { empresaId: string; insu
           <Campo
             key={chave}
             rotulo="Planilha das fichas (.xlsx ou .xls)"
-            dica="Uma linha por ingrediente: Produto (como no PDV), Insumo e Quantidade na unidade do insumo (ex.: 0,018 kg de café). Importar troca a ficha dos produtos da planilha."
+            dica="Uma linha por ingrediente: Produto (como no PDV), Insumo, Quantidade e Unidade (ex.: 18 g de café). Sem a coluna Unidade, a quantidade vale na unidade do insumo: g, ml ou un. Importar troca a ficha dos produtos da planilha."
           >
             <input type="file" accept=".xlsx,.xls" disabled={ocupado} onChange={(e) => ler(e.target.files?.[0])} className={classeArquivo} />
           </Campo>

@@ -2,7 +2,7 @@
 
 // Estoque e CMV (migração 0018). As planilhas são lidas no navegador (src/lib/xlsx.ts e src/lib/financeiro/estoque.ts);
 // aqui chegam só os itens, conferidos de novo antes de gravar.
-import { MEDIDAS_CONTEUDO, chaveNome, type FichaImportada, type ItemImportado, type VendaImportada } from "@/lib/financeiro/estoque";
+import { MEDIDAS_CONTEUDO, chaveNome, custoDaCompra, fatorMedida, medidaDeCompra, menorUnidade, type FichaImportada, type ItemImportado, type VendaImportada } from "@/lib/financeiro/estoque";
 import { conferirNota, type NotaEnviada } from "@/lib/financeiro/notas";
 import { MOTIVOS_PERDA, linhasDaPerdaProduto } from "@/lib/financeiro/perdas";
 import { lerNumeroBR } from "@/lib/numeros";
@@ -51,7 +51,7 @@ export async function importarContagem(empresaId: string, d: { data: string; arq
     const nome = curto(i?.nome, 200);
     const quantidade = Number(i?.quantidade);
     if (!nome || !Number.isFinite(quantidade) || quantidade < 0) return { erro: "Algum item veio em formato inválido. Selecione o arquivo de novo." };
-    itens.push({ nome, categoria: curto(i.categoria, 100), unidade: curto(i.unidade, 20) ?? "un", quantidade: Math.round(quantidade * 1000) / 1000 });
+    itens.push({ nome, categoria: curto(i.categoria, 100), unidade: curto(i.unidade, 20), quantidade: Math.round(quantidade * 1000) / 1000 });
   }
   const supabase = await criarCliente();
   const { data, error } = await supabase.rpc("fin_estoque_importar_contagem", {
@@ -93,59 +93,104 @@ export async function apagarContagem(id: string) {
   atualizarTelas();
 }
 
-type Mudanca = { id: string; custo_unitario: number | null; fora_do_cmv: boolean; conteudo?: number | null; conteudo_medida?: string | null };
+// Campos que mudaram em um insumo. Depois da 0031 o custo vai pelo preço de compra, e o banco faz a divisão.
+type Mudanca = {
+  id: string;
+  custo_unitario?: number | null;
+  fora_do_cmv?: boolean;
+  conteudo?: number | null;
+  conteudo_medida?: string | null;
+  compra_preco?: number | null;
+  compra_quantidade?: number | null;
+  compra_medida?: string | null;
+};
 
 async function gravarMudancas(empresaId: string, mudancas: Mudanca[]) {
   const supabase = await criarCliente();
   const resultados = await Promise.all(
-    mudancas.map((m) =>
-      supabase.from("fin_estoque_itens").update(m.conteudo === undefined ? { custo_unitario: m.custo_unitario, fora_do_cmv: m.fora_do_cmv } : { custo_unitario: m.custo_unitario, fora_do_cmv: m.fora_do_cmv, conteudo: m.conteudo, conteudo_medida: m.conteudo_medida ?? null }).eq("id", m.id).eq("empresa_id", empresaId),
-    ),
+    mudancas.map(({ id, ...campos }) => supabase.from("fin_estoque_itens").update(campos).eq("id", id).eq("empresa_id", empresaId)),
   );
   return resultados.find((r) => r.error)?.error ?? null;
 }
 
 async function itensAtuais(empresaId: string) {
   const supabase = await criarCliente();
-  // "*": conteudo e conteudo_medida só existem depois da 0021.
+  // "*": conteudo só existe depois da 0021 e compra_preco depois da 0031.
   const { data, error } = await supabase.from("fin_estoque_itens").select("*").eq("empresa_id", empresaId);
   exigir(error);
+  const numero = (v: unknown) => (v === null ? null : Number(v));
   return (data ?? []).map((i) => ({
     id: i.id as string,
     nome: i.nome as string,
+    unidade: i.unidade as string,
     fora_do_cmv: i.fora_do_cmv as boolean,
-    custo_unitario: i.custo_unitario === null ? null : Number(i.custo_unitario),
-    conteudo: "conteudo" in i ? (i.conteudo === null ? null : Number(i.conteudo)) : undefined,
+    custo_unitario: numero(i.custo_unitario),
+    conteudo: "conteudo" in i ? numero(i.conteudo) : undefined,
     conteudo_medida: "conteudo_medida" in i ? ((i.conteudo_medida as string | null) ?? null) : undefined,
+    compra_preco: "compra_preco" in i ? numero(i.compra_preco) : undefined,
+    compra_quantidade: "compra_preco" in i ? numero(i.compra_quantidade) : undefined,
+    compra_medida: "compra_preco" in i ? ((i.compra_medida as string | null) ?? null) : undefined,
   }));
 }
 
-// Tabela de insumos: campos custo_<id> e fora_<id>. Grava só o que mudou.
+// Preço, quantidade e medida da compra, lidos do formulário. Sem preço, o insumo fica sem custo.
+function lerCompra(dados: FormData, sufixo: string, nome: string) {
+  const preco = lerNumeroBR(texto(dados, `preco${sufixo}`));
+  if (preco.estado === "invalido") return { erro: `Preço de ${nome}: “${preco.texto}” não é um número. Use vírgula para os centavos, ex.: 36,90.` };
+  if (preco.estado === "vazio") return { compra: { compra_preco: null, compra_quantidade: null, compra_medida: null } };
+  if (preco.valor < 0) return { erro: `Preço de ${nome}: não pode ser negativo.` };
+  const quantidade = lerNumeroBR(texto(dados, `quantidade${sufixo}`));
+  if (quantidade.estado === "invalido") return { erro: `Quantidade de ${nome}: “${quantidade.texto}” não é um número. Ex.: 1 ou 1,5.` };
+  const qtd = quantidade.estado === "valido" ? Math.round(quantidade.valor * 10000) / 10000 : 1;
+  if (qtd <= 0) return { erro: `Quantidade de ${nome}: precisa ser maior que zero.` };
+  const medida = curto(texto(dados, `compra_medida${sufixo}`), 20);
+  if (!medida) return { erro: `Escolha a medida da compra de ${nome}.` };
+  return { compra: { compra_preco: Math.round(preco.valor * 10000) / 10000, compra_quantidade: qtd, compra_medida: medida } };
+}
+
+// Tabela de insumos: campos preco_<id>, quantidade_<id> e compra_medida_<id> (custo_<id> antes da 0031), conteudo_<id>,
+// medida_<id> e fora_<id>. Grava só o que mudou.
 export async function salvarCustos(empresaId: string, dados: FormData) {
   const atuais = await itensAtuais(empresaId);
   const mudancas: Mudanca[] = [];
   for (const item of atuais) {
-    if (!dados.has(`custo_${item.id}`)) continue;
-    const leitura = lerNumeroBR(texto(dados, `custo_${item.id}`));
-    if (leitura.estado === "invalido") return { erro: `Custo de ${item.nome}: “${leitura.texto}” não é um número. Use vírgula para os centavos, ex.: 3,69.` };
-    const custo = leitura.estado === "valido" ? leitura.valor : null;
-    if (custo !== null && custo < 0) return { erro: `Custo de ${item.nome}: não pode ser negativo.` };
+    const comCompra = item.compra_preco !== undefined && dados.has(`preco_${item.id}`);
+    if (!comCompra && !dados.has(`custo_${item.id}`)) continue;
+    const mudanca: Mudanca = { id: item.id };
     const fora = marcado(dados, `fora_${item.id}`);
-    const mudanca: Mudanca = { id: item.id, custo_unitario: custo, fora_do_cmv: fora };
-    let mudou = custo !== item.custo_unitario || fora !== item.fora_do_cmv;
+    if (fora !== item.fora_do_cmv) mudanca.fora_do_cmv = fora;
     // Conteúdo de 1 unidade (0021): vazio apaga; com número, guarda junto com a medida.
+    let conteudo = item.conteudo;
+    let conteudoMedida = item.conteudo_medida;
     if (item.conteudo !== undefined && dados.has(`conteudo_${item.id}`)) {
       const c = lerNumeroBR(texto(dados, `conteudo_${item.id}`));
       if (c.estado === "invalido") return { erro: `Conteúdo de ${item.nome}: “${c.texto}” não é um número. Ex.: 100 ou 1,5.` };
-      const conteudo = c.estado === "valido" ? c.valor : null;
+      conteudo = c.estado === "valido" ? c.valor : null;
       if (conteudo !== null && conteudo <= 0) return { erro: `Conteúdo de ${item.nome}: precisa ser maior que zero.` };
-      const medida = conteudo === null ? null : texto(dados, `medida_${item.id}`);
-      if (medida !== null && !MEDIDAS_CONTEUDO.includes(medida)) return { erro: `Conteúdo de ${item.nome}: escolha g, kg, ml, L, un ou pct.` };
-      mudanca.conteudo = conteudo;
-      mudanca.conteudo_medida = medida;
-      if (conteudo !== item.conteudo || medida !== item.conteudo_medida) mudou = true;
+      conteudoMedida = conteudo === null ? null : texto(dados, `medida_${item.id}`);
+      if (conteudoMedida !== null && !MEDIDAS_CONTEUDO.includes(conteudoMedida)) return { erro: `Conteúdo de ${item.nome}: escolha g, kg, ml, L, un ou pct.` };
+      if (conteudo !== item.conteudo || conteudoMedida !== item.conteudo_medida) {
+        mudanca.conteudo = conteudo;
+        mudanca.conteudo_medida = conteudoMedida;
+      }
     }
-    if (mudou) mudancas.push(mudanca);
+    if (comCompra) {
+      const { compra, erro } = lerCompra(dados, `_${item.id}`, item.nome);
+      if (!compra) return { erro };
+      if (compra.compra_preco !== null && custoDaCompra({ unidade: item.unidade, conteudo, conteudo_medida: conteudoMedida }, 1, 1, compra.compra_medida) === null)
+        return { erro: `${item.nome} é medido em ${item.unidade} e a compra está em ${compra.compra_medida}. Informe quanto tem em 1 ${item.unidade} ou troque a medida.` };
+      if (compra.compra_preco !== item.compra_preco || compra.compra_quantidade !== item.compra_quantidade || compra.compra_medida !== item.compra_medida) {
+        Object.assign(mudanca, compra);
+        if (compra.compra_preco === null) mudanca.custo_unitario = null;
+      }
+    } else {
+      const leitura = lerNumeroBR(texto(dados, `custo_${item.id}`));
+      if (leitura.estado === "invalido") return { erro: `Custo de ${item.nome}: “${leitura.texto}” não é um número. Use vírgula para os centavos, ex.: 3,69.` };
+      const custo = leitura.estado === "valido" ? leitura.valor : null;
+      if (custo !== null && custo < 0) return { erro: `Custo de ${item.nome}: não pode ser negativo.` };
+      if (custo !== item.custo_unitario) mudanca.custo_unitario = custo;
+    }
+    if (Object.keys(mudanca).length > 1) mudancas.push(mudanca);
   }
   if (!mudancas.length) return;
   const erro = await gravarMudancas(empresaId, mudancas);
@@ -154,24 +199,34 @@ export async function salvarCustos(empresaId: string, dados: FormData) {
 }
 
 // Insumo cadastrado à mão (aba Insumos). O nome repetido (sem diferença de maiúsculas) é barrado pelo banco.
+// A medida da compra diz a unidade do insumo: comprou em kg, é medido em g (0031).
 export async function criarInsumo(empresaId: string, dados: FormData) {
   const nome = curto(texto(dados, "nome"), 120);
-  const unidade = curto(texto(dados, "unidade"), 20);
   if (!nome) return { erro: "Informe o nome do insumo." };
-  if (!unidade) return { erro: "Informe a unidade em que o insumo é contado (ex.: kg, un, pct)." };
-  const leitura = lerNumeroBR(texto(dados, "custo"));
-  if (leitura.estado === "invalido") return { erro: `Custo: “${leitura.texto}” não é um número. Use vírgula para os centavos, ex.: 3,69.` };
-  const custo = leitura.estado === "valido" ? leitura.valor : null;
-  if (custo !== null && custo < 0) return { erro: "O custo não pode ser negativo." };
+  const medida = curto(texto(dados, "compra_medida"), 20);
+  if (!medida) return { erro: "Informe a medida em que o insumo é comprado (ex.: kg, L, un, pct)." };
+  const { compra, erro } = lerCompra(dados, "", nome);
+  if (!compra) return { erro };
   const supabase = await criarCliente();
   const { error } = await supabase.from("fin_estoque_itens").insert({
     empresa_id: empresaId,
     nome,
-    unidade,
+    unidade: menorUnidade(medida),
     categoria: curto(texto(dados, "categoria"), 60),
-    custo_unitario: custo === null ? null : Math.round(custo * 10000) / 10000,
+    ...compra,
     fora_do_cmv: marcado(dados, "fora_do_cmv"),
   });
+  if (error) return falhaEstoque(error);
+  atualizarTelas();
+}
+
+// Passar um insumo contado em porção, unidade, pacote... para g, ml ou un (0031). O banco converte junto as fichas, as
+// perdas, as contagens em rascunho e as notas; nenhum valor em reais muda.
+export async function mudarUnidadeInsumo(id: string, unidade: string, fator: number) {
+  if (!["g", "ml", "un"].includes(unidade)) return { erro: "Escolha g, ml ou un." };
+  if (!numeroValido(fator, 1e-9)) return { erro: "Informe quanto vale 1 unidade de hoje (maior que zero)." };
+  const supabase = await criarCliente();
+  const { error } = await supabase.rpc("fin_estoque_mudar_unidade", { p_item: id, p_unidade: unidade, p_fator: fator });
   if (error) return falhaEstoque(error);
   atualizarTelas();
 }
@@ -193,7 +248,13 @@ export async function importarCustos(empresaId: string, custos: { nome: string; 
     const custo = porNome.get(chave);
     if (custo === undefined) continue;
     usados.add(chave);
-    if (custo !== item.custo_unitario) mudancas.push({ id: item.id, custo_unitario: custo, fora_do_cmv: item.fora_do_cmv });
+    // 0031: o custo da planilha é por kg, L ou unidade, também para o insumo medido em g ou ml.
+    const medida = medidaDeCompra(item.unidade);
+    if (item.compra_preco === undefined) {
+      if (custo !== item.custo_unitario) mudancas.push({ id: item.id, custo_unitario: custo });
+    } else if (item.custo_unitario === null || custoDaCompra(item, custo, 1, medida) !== item.custo_unitario) {
+      mudancas.push({ id: item.id, compra_preco: custo, compra_quantidade: 1, compra_medida: medida });
+    }
   }
   const erro = await gravarMudancas(empresaId, mudancas);
   if (erro) return falhaEstoque(erro);
@@ -279,7 +340,7 @@ export async function importarFichas(empresaId: string, fichas: FichaImportada[]
     for (const i of f.itens) {
       const insumo = curto(i?.insumo, 200);
       if (!insumo || !numeroValido(i?.quantidade, 1e-9)) return { erro: `Ficha de ${produto}: algum insumo veio sem nome ou sem quantidade.` };
-      itens.push({ insumo, unidade: curto(i.unidade, 20) ?? "un", quantidade: Math.round(i.quantidade * 1e6) / 1e6 });
+      itens.push({ insumo, unidade: curto(i.unidade, 20), quantidade: Math.round(i.quantidade * 1e6) / 1e6 });
     }
     limpas.push({ produto, categoria: curto(f.categoria, 100), itens });
   }
@@ -321,6 +382,14 @@ export async function mudarAtivacaoProduto(id: string, ativo: boolean) {
   atualizarTelas();
 }
 
+// Insumo novo criado pela nota: em kg ou L, nasce em g ou ml (0031) e o fator acompanha.
+function insumoDaNota(i: NotaEnviada["itens"][number]) {
+  const unidade = curto(i.criar_insumo?.unidade, 20) ?? "un";
+  const menor = menorUnidade(unidade);
+  const fator = i.criar_insumo ? i.fator * (fatorMedida(unidade, menor) ?? 1) : i.fator;
+  return { fator: Math.round(fator * 10000) / 10000, criar_insumo: i.criar_insumo ? { nome: curto(i.criar_insumo.nome, 200), unidade: menor } : null };
+}
+
 // Notas de compra (0026). O XML é lido no navegador (src/lib/financeiro/notas.ts); aqui chega a nota conferida.
 export async function salvarNota(empresaId: string, id: string | null, nota: NotaEnviada) {
   const motivo = conferirNota(nota);
@@ -354,8 +423,7 @@ export async function salvarNota(empresaId: string, id: string | null, nota: Not
       quantidade: Math.round(i.quantidade * 10000) / 10000,
       valor: r(i.valor),
       item_id: i.criar_insumo ? null : i.item_id || null,
-      fator: Math.round(i.fator * 10000) / 10000,
-      criar_insumo: i.criar_insumo ? { nome: curto(i.criar_insumo.nome, 200), unidade: curto(i.criar_insumo.unidade, 20) ?? "un" } : null,
+      ...insumoDaNota(i),
     })),
     financeiro:
       f.modo === "criar"

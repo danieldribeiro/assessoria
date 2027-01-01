@@ -8,7 +8,7 @@ import { avisar } from "@/components/avisos";
 import { EntradaMoeda } from "@/components/entrada-moeda";
 import { Botao, Campo, Entrada, Selecao, classeBotao, classeInput, cx } from "@/components/ui";
 import { referenciaDaCompra } from "@/lib/financeiro/cartao";
-import { chaveNome } from "@/lib/financeiro/estoque";
+import { chaveNome, fatorMedida, menorUnidade } from "@/lib/financeiro/estoque";
 import {
   chaveItemNota,
   conferirNota,
@@ -127,9 +127,12 @@ type Form = {
 let proximaChave = 1;
 const k = () => proximaChave++;
 const real = (c: number) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-const custo4 = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 4 });
+const custoUn = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 6 });
 const dataBR = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "");
 const NAO_INSUMO = "Não é insumo";
+
+// Nota em KG e insumo em g: 1 KG = 1000 g. Quando não converte, 1, para a pessoa informar.
+const fatorInicial = (daNota: string | null | undefined, doInsumo?: string) => fatorMedida(daNota, doInsumo ?? menorUnidade(daNota ?? "")) ?? 1;
 
 function centavosDe(texto: string): number | null {
   const l = lerNumeroBR(texto);
@@ -211,9 +214,9 @@ function formDaNota(n: NotaLida, arquivo: File, ctx: Contexto, origem: "xml" | "
         quantidade: paraCampoBR(i.quantidade),
         valor: moedaParaCampo(i.valor / 100),
         insumo: insumo?.nome ?? "",
-        unidadeNova: (i.unidade ?? "un").toLowerCase(),
+        unidadeNova: menorUnidade((i.unidade ?? "un").toLowerCase()),
         ignorar: !ctx.estoque || !!dp?.ignorar,
-        fator: paraCampoBR(dp && !dp.ignorar ? dp.fator : 1),
+        fator: paraCampoBR(dp && !dp.ignorar ? dp.fator : fatorInicial(i.unidade, insumo?.unidade)),
       };
     }),
     modo: "criar",
@@ -321,7 +324,7 @@ function formDaGravada(n: NotaGravada, ctx: Contexto): Form {
       quantidade: paraCampoBR(i.quantidade),
       valor: moedaParaCampo(i.valor / 100),
       insumo: i.item_id ? (porId.get(i.item_id)?.nome ?? "") : "",
-      unidadeNova: (i.unidade ?? "un").toLowerCase(),
+      unidadeNova: menorUnidade((i.unidade ?? "un").toLowerCase()),
       ignorar: !i.item_id,
       fator: paraCampoBR(i.fator),
     })),
@@ -670,7 +673,7 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
         <section className="space-y-2">
           <h3 className="font-semibold text-slate-900">Itens</h3>
           <p className="text-xs text-slate-500">
-            Ligue cada item ao insumo do estoque e diga quanto vem em 1 unidade da nota (ex.: 1 CX = 12 L). Digite um nome novo para criar o insumo. O
+            Ligue cada item ao insumo do estoque e diga quanto vem em 1 unidade da nota (ex.: 1 KG = 1000 g; 1 CX = 12 un). Digite um nome novo para criar o insumo. O
             Axis lembra a escolha para as próximas notas deste fornecedor.{ctx.versao0029 && " Compra que não é de estoque pode ficar sem itens."}
           </p>
           <datalist id={lista}>
@@ -717,7 +720,11 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
                       <input
                         value={i.ignorar ? NAO_INSUMO : i.insumo}
                         disabled={i.ignorar}
-                        onChange={(e) => mudarItem(i.k, { insumo: e.target.value })}
+                        onChange={(e) => {
+                          const escolhido = porNome.get(chaveNome(e.target.value));
+                          const f = escolhido && fatorMedida(i.unidade, escolhido.unidade);
+                          mudarItem(i.k, { insumo: e.target.value, ...(f ? { fator: paraCampoBR(f) } : {}) });
+                        }}
                         list={lista}
                         placeholder="Insumo do estoque"
                         aria-label="Insumo"
@@ -749,7 +756,7 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
                     {custos[idx].frete > 0 && <>+ {real(custos[idx].frete)} de frete · </>}
                     {unit !== null && Number.isFinite(unit) && (
                       <>
-                        custo {custo4.format(unit)} por {unidadeInsumo}
+                        custo {custoUn.format(unit)} por {unidadeInsumo}
                         {f.id ? "" : " (sem o serviço da NFS-e, que entra quando ela for lançada)"}
                       </>
                     )}
