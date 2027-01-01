@@ -12,6 +12,7 @@ import {
   notaReferida,
   raizCnpj,
   ratearCentavos,
+  servicoEstimado,
   type NotaEnviada,
   type NotaLida,
 } from "@/lib/financeiro/notas";
@@ -197,5 +198,15 @@ describe("nota na escolha do lançamento", () => {
     const o = opcoesNotaFiscal([n, { ...n, id: "b" }]);
     expect(o[0].rotulo).not.toBe(o[1].rotulo);
     expect(o[1].entrada).toBe("2026-10-21");
+  });
+});
+
+describe("serviço estimado pela parte do preço na NF-e", () => {
+  it("45% na NF-e: o custo é valor ÷ 45%, mais o frete na proporção do valor", () => {
+    expect(servicoEstimado(45000, 45)).toBe(55000);
+    expect(custosDosItens([{ valor: 30000 }, { valor: 15000 }], servicoEstimado(45000, 45), 9000).map((c) => c.custo)).toEqual([72667, 36333]);
+  });
+  it("sem a parte informada, ou com 100%, não estima", () => {
+    expect([null, undefined, 0, 100].map((p) => servicoEstimado(45000, p))).toEqual([0, 0, 0, 0]);
   });
 });

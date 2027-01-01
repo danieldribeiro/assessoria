@@ -85,7 +85,7 @@ export async function AbaNotas({
     hoje: dia,
     insumos: insumos.map((i) => ({ id: i.id, nome: i.nome, unidade: i.unidade })),
     depara,
-    contrapartes: contrapartes.filter((c) => c.ativa).map((c) => ({ id: c.id, nome: c.nome, documento: c.documento })),
+    contrapartes: contrapartes.filter((c) => c.ativa).map((c) => ({ id: c.id, nome: c.nome, documento: c.documento, parte_nfe: c.parte_nfe ? Number(c.parte_nfe) : null })),
     contas: analiticas.map((c) => ({ valor: c.id, rotulo: `${c.codigo} ${c.nome}` })),
     contaPadrao,
     caixas: caixas.filter((c) => c.ativa).map((c) => ({ valor: c.id, rotulo: c.nome })),
@@ -140,6 +140,7 @@ export async function AbaNotas({
             {notas.map((n) => {
               const semInsumo = n.itens.filter((i) => !i.item_id).length;
               const servico = (servicos.get(n.id) ?? []).reduce((s, x) => s + x.valor_total, 0);
+              const estimado = n.itens.reduce((s, i) => s + i.servico, 0);
               const ref = n.nota_produto_id ? porNota.get(n.nota_produto_id) : null;
               const situacoes = [n.entrada ? "recebida" : "aguardando", ...(n.lancamentos.length ? [] : ["sem-pagamento"]), ...(n.arquivos.length ? [] : ["sem-arquivo"])];
               const busca = paraBusca([n.numero, n.emitente_nome, n.pedido, n.chave, n.observacoes].filter(Boolean).join(" "));
@@ -180,6 +181,11 @@ export async function AbaNotas({
                           <>
                             {n.itens.length > 0 && <Etiqueta tom="cinza">{n.itens.length} {n.itens.length === 1 ? "item" : "itens"}</Etiqueta>}
                             {servico > 0 && <Etiqueta tom="cinza">+ serviço {real(servico)}</Etiqueta>}
+                            {servico === 0 && estimado > 0 && (
+                              <Etiqueta tom="cinza" title="Calculado pela parte do preço que o fornecedor cobra na NF-e. Ligar a NFS-e troca pelo valor real.">
+                                + serviço estimado {real(estimado)}
+                              </Etiqueta>
+                            )}
                             {estoque && semInsumo > 0 && <Etiqueta tom="cinza">{semInsumo} fora do estoque</Etiqueta>}
                           </>
                         )}

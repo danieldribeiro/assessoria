@@ -4,6 +4,7 @@ import { CLASSIFICACOES, ehClassificacao, type ComportamentoCaixa } from "@/lib/
 import { MAX_MOVIMENTOS } from "@/lib/financeiro/ofx";
 import { emCentavos, lerRateio } from "@/lib/financeiro/rateio";
 import { REPETICOES_MAXIMO, REPETICOES_PADRAO, datasDaSerie } from "@/lib/financeiro/repetir";
+import { lerNumeroBR } from "@/lib/numeros";
 import { criarCliente } from "@/lib/supabase/server";
 import { atualizarTelas, exigir, marcado, numeros, texto } from "@/server/util";
 
@@ -331,7 +332,10 @@ export async function salvarContraparte(empresaId: string, id: string | null, da
   if (!nome) return { erro: "Informe o nome." };
   if (tipo !== "fornecedor" && tipo !== "cliente" && tipo !== "ambos") return { erro: "Escolha se é fornecedor, cliente ou os dois." };
   if (documento && documento.length !== 11 && documento.length !== 14) return { erro: "O CPF precisa ter 11 dígitos e o CNPJ, 14." };
-  const registro = { nome, tipo, documento };
+  const parte = lerNumeroBR(texto(dados, "parte_nfe"));
+  if (parte.estado === "invalido" || (parte.estado === "valido" && (parte.valor <= 0 || parte.valor > 100)))
+    return { erro: "A parte do preço na NF-e é uma porcentagem entre 0 e 100." };
+  const registro = { nome, tipo, documento, parte_nfe: parte.estado === "valido" ? Math.round(parte.valor * 100) / 100 : null };
   const supabase = await criarCliente();
   const { error } = id
     ? await supabase.from("fin_contrapartes").update(registro).eq("id", id).eq("empresa_id", empresaId)

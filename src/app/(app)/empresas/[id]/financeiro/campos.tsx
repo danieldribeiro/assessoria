@@ -27,7 +27,7 @@ import { referenciaDaCompra } from "@/lib/financeiro/cartao";
 import { emCentavos } from "@/lib/financeiro/rateio";
 import { somarMeses } from "@/lib/financeiro/periodo";
 import { moedaParaCampo } from "@/lib/moeda";
-import { lerNumeroBR } from "@/lib/numeros";
+import { lerNumeroBR, paraCampoBR } from "@/lib/numeros";
 
 type Opcao = { valor: string; rotulo: string };
 
@@ -513,6 +513,12 @@ export function CamposContraparte({ contraparte }: { contraparte?: Contraparte }
       </Campo>
       <Campo rotulo="CPF ou CNPJ" dica="Opcional">
         <Entrada name="documento" inputMode="numeric" defaultValue={formatarDocumento(contraparte?.documento ?? null) ?? ""} />
+      </Campo>
+      <Campo
+        rotulo="Parte do preço na NF-e (%)"
+        dica="Só para fornecedor que cobra o resto do preço em nota de serviço (franquia, por exemplo). Até a NFS-e ser ligada, o custo dos insumos usa esta parte para estimar o preço cheio. Vazio: o preço inteiro vem na NF-e."
+      >
+        <Entrada name="parte_nfe" inputMode="decimal" defaultValue={contraparte?.parte_nfe ? paraCampoBR(Number(contraparte.parte_nfe)) : ""} placeholder="Ex.: 45" />
       </Campo>
     </>
   );

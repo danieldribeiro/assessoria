@@ -86,6 +86,25 @@ export async function reabrirContagem(id: string) {
   atualizarTelas();
 }
 
+// Item esquecido ou com custo errado numa contagem fechada (0032): só a linha dele muda; o custo das outras continua congelado.
+export async function corrigirContagem(id: string, dados: FormData) {
+  const item = texto(dados, "item_id");
+  if (!item) return { erro: "Escolha o insumo." };
+  const q = lerNumeroBR(texto(dados, "quantidade"));
+  if (q.estado !== "valido" || q.valor < 0) return { erro: "Informe a quantidade contada (use vírgula para decimais)." };
+  const c = lerNumeroBR(texto(dados, "custo"));
+  if (c.estado === "invalido" || (c.estado === "valido" && c.valor < 0)) return { erro: "Custo inválido (use vírgula para decimais)." };
+  const supabase = await criarCliente();
+  const { error } = await supabase.rpc("fin_estoque_corrigir_contagem", {
+    p_contagem: id,
+    p_item: item,
+    p_quantidade: Math.round(q.valor * 1000) / 1000,
+    p_custo: c.estado === "valido" ? c.valor : null,
+  });
+  if (error) return falhaEstoque(error);
+  atualizarTelas();
+}
+
 export async function apagarContagem(id: string) {
   const supabase = await criarCliente();
   const { error } = await supabase.from("fin_estoque_contagens").delete().eq("id", id);

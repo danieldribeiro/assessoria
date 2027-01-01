@@ -316,6 +316,12 @@ export function ratearCentavos(total: number, pesos: number[]): number[] {
   return partes.map((p) => p * sinal);
 }
 
+// Serviço estimado enquanto a NFS-e não chega: o fornecedor cobra `parteNfe`% do preço na NF-e e o resto como serviço (0032).
+// Mesma conta de fin_estoque_notas_ratear.
+export function servicoEstimado(somaItens: number, parteNfe: number | null | undefined): number {
+  return parteNfe && parteNfe > 0 && parteNfe < 100 ? Math.round((somaItens * (100 - parteNfe)) / parteNfe) : 0;
+}
+
 // Custo de cada item de uma nota de produto: o valor dele + a parte do serviço (NFS-e ligada) + a parte do frete.
 // O frete e o serviço vão na proporção do valor de cada item.
 export function custosDosItens(itens: Pick<ItemNota, "valor">[], servico: number, frete: number) {
