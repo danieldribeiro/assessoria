@@ -172,6 +172,7 @@ export type Contraparte = {
   tipo: TipoContraparte;
   documento: string | null;
   ativa: boolean;
+  parte_nfe?: number | null; // % do preço que vem na NF-e (0032); vazio = o preço inteiro
 };
 
 // CPF (11 dígitos) ou CNPJ (14), formatado para leitura.

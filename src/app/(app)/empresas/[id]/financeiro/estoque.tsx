@@ -2,12 +2,13 @@ import { Boxes, ClipboardList } from "lucide-react";
 import Link from "next/link";
 import { BotaoAcao } from "@/components/controles";
 import { Formulario } from "@/components/formulario";
-import { CabecalhoCartao, Cartao, Etiqueta, Vazio, classeBotao, classeInput, cx, classeTabela as t } from "@/components/ui";
+import { PainelLateral } from "@/components/painel-lateral";
+import { CabecalhoCartao, Campo, Cartao, Entrada, Etiqueta, Selecao, Vazio, classeBotao, classeInput, cx, classeTabela as t } from "@/components/ui";
 import { carregarContagens, carregarItensEstoque, carregarProdutos } from "@/lib/financeiro/consultas";
 import { MEDIDAS_CONTEUDO, linhaComCusto, medidaPadronizada, paraBusca, resumoContagem, unidadesIguais, valorLinha } from "@/lib/financeiro/estoque";
 import { FiltroLista } from "./filtro-lista";
 import { paraCampoBR } from "@/lib/numeros";
-import { apagarContagem, fecharContagem, reabrirContagem, salvarCustos } from "@/server/estoque";
+import { apagarContagem, corrigirContagem, fecharContagem, reabrirContagem, salvarCustos } from "@/server/estoque";
 import { CompraInsumo, MudarUnidade } from "./compra-insumo";
 import { ImportarContagem, ImportarCustos } from "./importar-estoque";
 import { NovoInsumo } from "./novo-insumo";
@@ -41,7 +42,7 @@ export async function AbaContagens({ empresa, contagemId }: { empresa: { id: str
 
   return (
     <div className="space-y-6">
-      {aberta && <DetalheContagem contagem={aberta} unidades={new Map(itens.map((i) => [i.id, i.unidade]))} />}
+      {aberta && <DetalheContagem contagem={aberta} unidades={new Map(itens.map((i) => [i.id, i.unidade]))} insumos={itens} />}
 
       <Cartao className="overflow-x-auto">
         <CabecalhoCartao titulo="Contagens de estoque" contagem={contagens.length}>
@@ -105,7 +106,7 @@ function Situacao({ contagem: c }: { contagem: ContagemComValores }) {
   );
 }
 
-function DetalheContagem({ contagem: c, unidades }: { contagem: ContagemComValores; unidades: Map<string, string> }) {
+function DetalheContagem({ contagem: c, unidades, insumos }: { contagem: ContagemComValores; unidades: Map<string, string>; insumos: { id: string; nome: string; unidade: string }[] }) {
   const fechada = c.situacao === "fechada";
   // Contado numa unidade que não converte para a do insumo: a quantidade é multiplicada por um custo de outra unidade.
   const outraUnidade = (l: ContagemComValores["linhas"][number]) => {
@@ -116,6 +117,34 @@ function DetalheContagem({ contagem: c, unidades }: { contagem: ContagemComValor
   return (
     <Cartao className="overflow-x-auto">
       <CabecalhoCartao titulo={`Contagem de ${dataBR(c.data)}`}>
+        {fechada && (
+          <PainelLateral
+            titulo={`Corrigir item · contagem de ${dataBR(c.data)}`}
+            gatilho="Corrigir item"
+            classeGatilho={classeBotao("secundario", true)}
+            acao={corrigirContagem.bind(null, c.id)}
+            rotuloSalvar="Gravar"
+            aviso="Contagem corrigida"
+          >
+            <p className="text-sm text-slate-600">
+              Inclui um insumo que ficou de fora ou troca a quantidade e o custo de um que já está na contagem. O custo dos outros itens não muda.
+            </p>
+            <Campo rotulo="Insumo">
+              <Selecao
+                name="item_id"
+                required
+                vazio="Escolha…"
+                opcoes={[...insumos].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")).map((i) => ({ valor: i.id, rotulo: `${i.nome} (${i.unidade})` }))}
+              />
+            </Campo>
+            <Campo rotulo="Quantidade contada" dica="Na unidade do insumo, a que aparece ao lado do nome. Substitui a quantidade que estiver na contagem.">
+              <Entrada name="quantidade" inputMode="decimal" required />
+            </Campo>
+            <Campo rotulo="Custo por unidade (R$)" dica="Vazio: o custo de hoje do insumo.">
+              <Entrada name="custo" inputMode="decimal" />
+            </Campo>
+          </PainelLateral>
+        )}
         {fechada ? (
           <BotaoAcao
             acao={reabrirContagem.bind(null, c.id)}

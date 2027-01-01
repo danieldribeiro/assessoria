@@ -45,7 +45,7 @@ export const carregarBaseFinanceira = cache(async (empresaId: string, origem: "e
       carregarEmpresa(supabase, empresaId, origem),
       supabase.from("fin_contas").select("*").eq("empresa_id", empresaId),
       supabase.from("fin_contas_caixa").select("*").eq("empresa_id", empresaId).order("ordem").order("nome"),
-      supabase.from("fin_contrapartes").select("id, empresa_id, nome, tipo, documento, ativa").eq("empresa_id", empresaId).order("nome"),
+      supabase.from("fin_contrapartes").select("*").eq("empresa_id", empresaId).order("nome"),
       supabase.from("fin_extratos").select("id").eq("empresa_id", empresaId).limit(1),
       supabase.from("fin_cartoes").select("id, empresa_id, nome, conta_caixa_id, dia_fechamento, dia_vencimento, ativo").eq("empresa_id", empresaId).order("nome"),
       supabase.from("fin_estoque_contagens").select("id").eq("empresa_id", empresaId).limit(1),

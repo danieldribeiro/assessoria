@@ -15,6 +15,7 @@ import {
   custosDosItens,
   lerNotaFiscal,
   raizCnpj,
+  servicoEstimado,
   type FinanceiroNota,
   type NotaEnviada,
   type NotaLida,
@@ -31,7 +32,7 @@ import { Avisos } from "./importar-estoque";
 // Tipos que a aba manda para o editor (só o que ele usa).
 export type InsumoNota = { id: string; nome: string; unidade: string };
 export type DeParaNotaCliente = { fornecedor: string; chave: string; item_id: string | null; fator: number; ignorar: boolean };
-export type ContraparteNota = { id: string; nome: string; documento: string | null };
+export type ContraparteNota = { id: string; nome: string; documento: string | null; parte_nfe: number | null };
 export type OpcaoNota = { valor: string; rotulo: string };
 export type CartaoNota = OpcaoNota & { dia_fechamento: number; dia_vencimento: number };
 export type SaidaNota = {
@@ -570,8 +571,9 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
   const total = centavosDe(f.total) ?? 0;
   const frete = centavosDe(f.frete) ?? 0;
   const valores = f.itens.map((i) => centavosDe(i.valor) ?? 0);
-  const custos = custosDosItens(valores.map((valor) => ({ valor })), 0, frete);
   const somaItens = valores.reduce((s, v) => s + v, 0);
+  const estimado = servicoEstimado(somaItens, ctx.contrapartes.find((c) => c.id === f.contraparte_id)?.parte_nfe);
+  const custos = custosDosItens(valores.map((valor) => ({ valor })), estimado, frete);
   const diferenca = total - somaItens - frete;
   const somaVenc = f.vencimentos.reduce((s, v) => s + (centavosDe(v.valor) ?? 0), 0);
   const cands = candidatos(f, ctx);
@@ -753,11 +755,12 @@ function FormNota({ f, ctx, mudar, mudarItem }: { f: Form; ctx: Contexto; mudar:
                   </div>
                   <p className="mt-1.5 text-xs text-slate-500">
                     {novo && <span className="mr-2 rounded bg-marca-50 px-1.5 py-0.5 font-medium text-marca-700">insumo novo</span>}
+                    {custos[idx].servico > 0 && <>+ {real(custos[idx].servico)} de serviço estimado · </>}
                     {custos[idx].frete > 0 && <>+ {real(custos[idx].frete)} de frete · </>}
                     {unit !== null && Number.isFinite(unit) && (
                       <>
                         custo {custoUn.format(unit)} por {unidadeInsumo}
-                        {f.id ? "" : " (sem o serviço da NFS-e, que entra quando ela for lançada)"}
+                        {f.id || estimado ? "" : " (sem o serviço da NFS-e, que entra quando ela for lançada)"}
                       </>
                     )}
                   </p>
